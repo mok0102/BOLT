@@ -148,6 +148,12 @@ class MolExperimentConfig:
     mi_require_h0: bool = True
     mi_max_tasks_per_milestone: int | None = None
     mi_parallel_gpus: list[str] | None = None
+    # One-step-BO workers per GPU in pair construction only (mi_orpt/build_pairs.py's
+    # warm_pool). These workers hold a small VAE + GP and are CPU-bound, so several per
+    # GPU is fine (measured: 8 -> 32 workers took the one-step call rate 4.2 -> 14.8
+    # calls/s with the thread cap). NOT implemented by repeating GPU ids in
+    # mi_parallel_gpus: that list also sets the SFT/DPO torchrun world size.
+    mi_onestep_workers_per_gpu: int = 1
     mi_candidate_temperature: float | None = None
     mi_candidate_pool_size: int | None = None
 

@@ -136,6 +136,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--bsz", type=int, required=True, help="deployment acquisition batch size -- one-step's oracle_budget")
     parser.add_argument("--cuda-visible-devices", default=None)
     parser.add_argument(
+        "--onestep-workers-per-gpu", type=int, default=1,
+        help="one-step-BO workers per GPU in --parallel-gpus (scoring pool stays at 1 per GPU).",
+    )
+    parser.add_argument(
         "--parallel-gpus", nargs="*", default=None,
         help="CUDA device ids to dispatch both reference-model scoring (mi_orpt/warm_scoring_pool.py) "
         "and one-step-BO evaluation (mi_orpt/warm_pool.py) across concurrently. Omit for serial, "
@@ -212,7 +216,9 @@ def main() -> None:
     # Separate pool, same GPU list -- one_step_evaluator.py's own module
     # docstring / this file's own module docstring explain why this stays a
     # second pool rather than reusing scoring_pool.
-    worker_pool = create_mol_pool(args.parallel_gpus) if args.parallel_gpus else None
+    worker_pool = (
+        create_mol_pool(list(args.parallel_gpus) * args.onestep_workers_per_gpu) if args.parallel_gpus else None
+    )
 
     try:
         all_pairs_with_task: list[tuple[MolTask, dict]] = []

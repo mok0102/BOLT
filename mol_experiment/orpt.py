@@ -193,7 +193,8 @@ def build_orpt_pairs(cfg: MolExperimentConfig, milestone: int):
         # --parallel-gpus only parallelizes reference-model scoring in mol's
         # build_pairs.py (see that file's docstring) -- still worth passing
         # through since scoring is a real, measured cost at scale.
-        cmd += ["--parallel-gpus", *cfg.mi_parallel_gpus]
+        cmd += ["--parallel-gpus", *cfg.mi_parallel_gpus,
+                "--onestep-workers-per-gpu", cfg.mi_onestep_workers_per_gpu]
         launch_cfg = dataclasses.replace(cfg, cuda_visible_devices=",".join(cfg.mi_parallel_gpus))
     _run(cmd, cwd=cfg.bolt_root, cfg=launch_cfg)
     return pairs_jsonl

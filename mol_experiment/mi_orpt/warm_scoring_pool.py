@@ -37,6 +37,9 @@ _TOKENIZER = None
 
 
 def _init_scoring_worker(gpu_queue, torchtune_config_path: Path, checkpoint_dir: Path) -> None:
+    from mol_experiment.worker_env import limit_cpu_threads
+
+    limit_cpu_threads()  # before any torch import -- see worker_env.py
     gpu = gpu_queue.get()
     os.environ["CUDA_VISIBLE_DEVICES"] = gpu
 

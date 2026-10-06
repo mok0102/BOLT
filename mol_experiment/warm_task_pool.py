@@ -42,6 +42,9 @@ from concurrent.futures import ProcessPoolExecutor
 
 
 def _init_task_worker(gpu_queue) -> None:
+    from mol_experiment.worker_env import limit_cpu_threads
+
+    limit_cpu_threads()  # before any torch import -- see worker_env.py
     gpu = gpu_queue.get()
     os.environ["CUDA_VISIBLE_DEVICES"] = gpu
 

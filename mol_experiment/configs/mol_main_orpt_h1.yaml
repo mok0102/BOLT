@@ -114,21 +114,27 @@ mi_bo_steps: 1
 # mi_require_h0 left at its default (true) -- this is the H0-AND-H1 arm, matching peptide's.
 mi_candidate_temperature: 1.5
 mi_candidate_pool_size: 2000
-# mi_max_tasks_per_milestone=252 -- DELIBERATE deviation from peptide (which is
-# uncapped: every task in [0, milestone), giving 3,717 pairs at milestone 126
-# up to 24,262 at 900 per runs/lorarank_8_orpt_h1/orpt_pairs). Chosen
-# 2026-10-01 to fit a ~1 week compute budget: pair construction measured at
-# ~118 s/task (4-GPU aggregate, one 8-task probe, so +-tens of % uncertainty)
-# is the dominant cost (uncapped: ~116 h; N=252: ~54 h), while the DPO stage
-# only needs "enough pairs", not pairs proportional to SFT size. With N=252
-# milestone 126 is unaffected (uses all 126 tasks, ~3.2k pairs, same scale as
-# peptide's), and every later milestone gets ~6.4k pairs (peptide: 7k-24k).
-# Known untested risk: DPO optimizer steps stay ~50/milestone from 252 on
-# (peptide's grow to ~190 at 900), so later ORPT-m may move less from BOLT-m
-# than peptide's did. Tasks are a fixed-seed uniform subsample of [0, m)
-# (orpt.py), not the first N. Whole-run estimate for this arm at sft_epochs=5:
-# ~112 h (4.7 d): SFT ~52 h + pairs ~54 h + trajectories ~6 h + DPO <2 h.
-mi_max_tasks_per_milestone: 252
+# mi_max_tasks_per_milestone: null -- UNCAPPED, like peptide (every task in [0, milestone):
+# pairs grow with the milestone, ~27/task). History: a first run capped this at 252
+# (2026-10-01, to fit a ~1 week compute budget) and was discarded 2026-10-06 once it was
+# clear the cap makes ORPT's DPO data stop scaling with the number of tasks from
+# milestone 252 on (~6.7k pairs at every later milestone), which defeats the point of the
+# task-scaling comparison. That chain's milestone 378+ artifacts (trajectories 378-899,
+# BOLT-504..900, ORPT-378..756, their pairs) are archived in
+# runs/mol/mol_main_orpt_h1_capped252_archive/. Milestones 126 and 252 were never affected
+# (m <= 252) and are reused, as are BOLT-378 and trajectories 0-377.
+# What made the uncapped run affordable: the pair-construction slowdown was CPU-thread
+# oversubscription, fixed by mol_experiment/worker_env.py (see it and
+# mi_onestep_workers_per_gpu below).
+mi_max_tasks_per_milestone: null
+
+# mi_onestep_workers_per_gpu: pair construction's one-step-BO workers per GPU (each holds a small
+# VAE + GP and is CPU-bound). With 8 GPUs this gives 8 x 4 = 32 workers. Measured on the real
+# one-step call after the thread cap (probe, same tasks): 8 workers 4.2 calls/s, 16: 7.1,
+# 32: 14.8, 48: 18.0 (calls/s; 192 calls = 1 task). The per-task serial parts of
+# build_pairs (reference-model scoring on GPU, bank building) are not in that number, so
+# the real rate is lower; measured live after launch.
+mi_onestep_workers_per_gpu: 4
 
 # orpt_max_pair_tokens=935 -- DPO-stage length filter, added 2026-10-03 after
 # ORPT-504's DPO OOM'd at step 2 (batch_size 32/device, a ~958-token padded
@@ -141,7 +147,15 @@ mi_max_tasks_per_milestone: 252
 # targets are excluded from the DPO stage only (BOLT SFT still trains on them),
 # and 935 is only known to fit, not known to be the true ceiling. Filtered pairs
 # go to orpt_pairs_<m>_maxtok935.jsonl; the original file is never modified.
-orpt_max_pair_tokens: 935
+orpt_max_pair_tokens: null
+# UPDATE 2026-10-06: filter REMOVED (null) for the rerun from milestone 378. It was added
+# for ORPT-504's OOM at batch_size 32/device on 4 GPUs; the DPO config is now
+# qwen_2_5_3B_lora_dpo_bsz16.yaml (16/device on 8 GPUs, same global batch 128), roughly
+# half the per-device memory for the same batch, so the longest pair seen (988 tokens) is
+# expected to fit -- unverified until the first DPO runs; if it OOMs, restore 935 here and
+# say so. Unfiltered also matches ORPT-126/252 and keeps every milestone on the same data
+# rule. (The comment block above describes the filter as it was applied to the discarded
+# milestones.)
 
 # batch_size=64/device for SFT (BOLT-<m>); DPO (ORPT-<m>) uses 32, not 64 --
 # see fine-tuning/mol/torchtune_config/qwen_2_5_3B_lora_bsz64.yaml's header
