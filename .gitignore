@@ -234,3 +234,23 @@ wandb/
 optimization/peptides/lolbo_scripts/optimization_all_collected_data/*.csv
 optimization/peptides/uniref_vae/uniref-small.csv
 optimization/peptides/uniref_vae/saved_models/
+# mol domain: large data, oracle caches, downloaded checkpoints. None of these
+# belong in git (BindingDB dump ~9G, oracle sqlite caches ~14G, task_manifest
+# intermediates ~4G, the Qwen base ckpt ~5.8G); every one is reproducible from
+# the pipeline steps or re-downloadable.
+/data/
+optimization/mol/oracle_cache_*.sqlite3
+optimization/mol/task_manifest/intermediate/
+optimization/mol/pretrained/pretrained_models/*.zip
+optimization/mol/pretrained/pretrained_models/__MACOSX/
+fine-tuning/query_plans/ckpt/
+.DS_Store
+
+# Unfetched git-lfs pointer files from the vendored lolbo clone (132-byte
+# pointers, not the real data). mol's pipeline never imports the moses/guacamol
+# code paths that would need them, so committing dead pointers buys nothing.
+optimization/mol/_upstream/lolbo/**/mol_utils/guacamol_data/
+optimization/mol/_upstream/lolbo/**/NP_Score/publicnp.model.gz
+optimization/mol/_upstream/lolbo/**/SA_Score/fpscores.pkl.gz
+optimization/mol/_upstream/lolbo/**/mcf.csv
+optimization/mol/_upstream/lolbo/**/wehi_pains.csv
