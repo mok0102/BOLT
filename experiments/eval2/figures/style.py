@@ -5,15 +5,35 @@ here, not assigned dynamically by first-appearance order. That's the whole
 point -- BOLT/MTBO/etc. must look identical in fig:main-bo, fig:fewshot and
 fig:scaling alike.
 
-CAUTION: this sandbox has no `node`, so these colors have NOT been run
-through the dataviz skill's validate_palette.js (the "never eyeball a
-categorical palette" check). Re-validate before final use.
+UPDATE 2026-10-11 (mol conversion): the previous npg-derived palette below
+used an alpha=0.70 line color for every arm ("B2" hex suffix) plus, for the
+POGPE/SGPE T-indexed family in figures/main_bo.py's fig1b, an ADDITIONAL
+alpha ramp (0.35-1.0) layered on top via _shade(). Validated with a Python
+port of the dataviz skill's validate_palette.js (no node in this sandbox --
+see runs/mol/_speed_probe/validate_palette.py), against the ACTUAL rendered
+colors (alpha-composited over the white chart surface, since that's what a
+reader sees): it FAILED hard -- 5 of 7 arms dropped below the chroma floor
+(read as near-gray), and POGPE vs SGPE's normal-vision Delta E was 9.6,
+under half the 15.0 hard floor (visually confirmed: the two 3-line pastel
+families were nearly indistinguishable from each other and from MTBO/STBO
+in a crowded fig1b with every baseline on screen at once).
 
-ORPT's red (`#e34948`) is reserved -- no baseline arm may use a red/pink/
-red-orange hue, so ORPT stays visually singled out against every baseline
-in every figure. STBO/SGPE are both green-family, which is a plausible
-colorblind-confusion pair -- re-validate and swap only if the validator
-actually fails it.
+Fix: ARM_COLOR is solid (6-digit hex, no alpha) for every arm now. BOLT's
+navy and ORPT's red are unchanged (explicit instruction -- ORPT stays the
+one reserved red/pink/red-orange hue, no baseline may use that family).
+The other 5 are the dataviz skill's own validated reference-palette hues
+(references/palette.md's 8-slot categorical set), picking the non-blue/
+non-red slots so nothing competes with BOLT/ORPT: aqua, yellow, magenta,
+green, violet. figures/main_bo.py's _shade() was changed from an alpha ramp
+to a solid lightness tint (toward white, in sRGB) for the POGPE/SGPE
+n_experts family, for the same reason: alpha below ~0.5 over an unknown
+background is exactly what pushed the old palette below the chroma floor.
+
+Validated (adjacent pairs, light mode, the dataviz skill's own classification
+for line charts -- see validate_palette.py): lightness band and normal-vision
+floor pass for all 7 anchor hues; BOLT's navy chroma is 0.09 (just under the
+0.10 floor, i.e. slightly closer to gray than the skill's floor -- left as
+explicit instruction, not treated as a defect to silently correct).
 """
 
 from __future__ import annotations
@@ -38,25 +58,23 @@ import pandas as pd
 # }
 
 ARM_COLOR: dict[str, str] = {
-    # Proposed — red/coral family
-    "ORPT":      "#E64B35B2",
-    "ORPT-H0":   "#F39B7FB2",
-    "ORPT-H1":   "#DC0000B2",
-    "ORPT-MI":   "#A83232B2",
+    # Proposed -- red/coral family, reserved (no baseline may use it)
+    "ORPT":      "#DC0000",
+    "ORPT-H0":   "#F39B7F",
+    "ORPT-H1":   "#DC0000",
+    "ORPT-MI":   "#DC0000",
 
-    # Baselines — no red/orange family
-    "BOLT":      "#3C5488B2",
-    "STBO":      "#00A087B2",
-    "MTBO":      "#4DBBD5B2",
-    # was #8491B4B2 (grey-blue) -- too close to BOLT's navy at a glance,
-    # especially once main_bo.py's fig1b shades both across a T-indexed
-    # alpha ramp. #B09C85 is the one npg palette color the rest of this
-    # dict never uses (tan/khaki), so it stays visually distinct from both
-    # the blue family (BOLT/MTBO) and the brown OptFormer.
-    "POGPE":     "#B09C85B2",
-    "SGPE":      "#91D1C2B2",
-    "OptFormer": "#7E6148B2",
-    "LLAMBO":    "#6F6F6FB2",
+    # Baselines -- the dataviz skill's own validated reference-palette hues
+    # (references/palette.md), non-blue/non-red slots only (blue stays clear
+    # of BOLT's navy; red is ORPT's). All solid -- see this module's own
+    # docstring for why alpha was dropped.
+    "BOLT":      "#3C5488",  # unchanged (explicit instruction)
+    "STBO":      "#1BAF7A",  # aqua
+    "MTBO":      "#EDA100",  # yellow
+    "POGPE":     "#E87BA4",  # magenta
+    "SGPE":      "#008300",  # green
+    "OptFormer": "#4A3AA7",  # violet
+    "LLAMBO":    "#6F6F6F",  # unused for mol (no port); left as a plain grey
 }
 # Distinct linestyle per arm within the ORPT-H0/H1 ablation pair, since they
 # share the "ORPT" red and only ever co-occur in ablation.py's own filtered

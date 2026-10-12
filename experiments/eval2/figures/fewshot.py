@@ -9,6 +9,17 @@ LLM sampling), so instead of a curve they get a single horizontal dotted
 line at their own final-BO outcome, computed by the caller (main_bo.py's
 raw-trajectory helpers, same as main_results_table.py) and passed in
 pre-computed -- this module still never touches oracle_budget/cfg itself.
+Neither run_eval.sh (peptide) nor its mol equivalent actually passes
+reference_lines, so in practice this only ever plots the LLM-checkpoint arms
+(BOLT/ORPT-H1/OptFormer for mol; domains/mol.py's own docstring on why the
+self-seeding arms have no raw-proposal data to plot in the first place).
+
+UPDATE 2026-10-11 (mol): column is "mean_incumbent_score" (mol's already
+maximize-oriented score), not peptide's "mean_incumbent_mic" -- see
+compute/incumbent.py's own docstring. Default y-axis is linear, not log:
+mol's score can be <= 0 (unlike MIC, a strictly positive concentration), so
+a log axis would silently clip/hide those points -- see figures/main_bo.py's
+own docstring for the identical fix there.
 """
 
 from __future__ import annotations
@@ -58,7 +69,7 @@ def generate(
         label = f"{paper_arm(arm)}-{milestone}"
         ax.plot(
             arm_rows["n_proposals"],
-            arm_rows["mean_incumbent_mic"],
+            arm_rows["mean_incumbent_score"],
             color=style.arm_color(paper_arm(arm)),
             linewidth=style.LINEWIDTH,
             marker="o",
@@ -75,16 +86,15 @@ def generate(
         plt.close(fig)
         return None
 
-    ax.set_yscale("log")
     style.style_axis(ax)
     ax.set_xlabel("Number of proposal samples (k)")
-    ax.set_ylabel("Best-of-k MIC")
+    ax.set_ylabel("Best-of-k score")
     style.place_legend(ax)
 
     name = f"fewshot_{DOMAIN_SLUG}"
-    export = sub[["n_proposals", "arm", "mean_incumbent_mic"]].copy()
+    export = sub[["n_proposals", "arm", "mean_incumbent_score"]].copy()
     export["arm"] = export["arm"].map(paper_arm)
-    export = export.rename(columns={"n_proposals": "Number of proposal samples", "arm": "model", "mean_incumbent_mic": "y"})
+    export = export.rename(columns={"n_proposals": "Number of proposal samples", "arm": "model", "mean_incumbent_score": "y"})
     export["kind"] = "proposal_quality"
     ref_rows = pd.DataFrame([
         {"Number of proposal samples": None, "model": label, "y": value, "kind": "final_bo_reference"}

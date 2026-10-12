@@ -1,31 +1,36 @@
-"""Single entry point for the whole peptide eval chain: sampling, the two
-compute engines, the baseline reports, and every paper figure/table.
+"""Single entry point for the mol eval chain (this branch is mol-dedicated --
+see core/spec.py and domains/mol.py). generate_raw/incumbent/fixed_target_bo/
+baselines_report/fewshot/scaling/ablation are peptide's live-compute/summary-CSV
+subcommands, inherited as-is; they call into domains.mol, which has NO live-compute
+port (raises NotImplementedError by name -- see domains/mol.py's own docstring
+for why: mol's real sampling/BO already exists in mol_experiment/, just never
+wired through these engines) and no summary-CSV writer either. main_bo_fig1b and
+main_results_table are the two that DO work for mol today: they read
+already-computed heldout trajectories (mol_experiment.cli eval's own output,
+runs/mol/<experiment_id>/heldout/<arm>-<milestone>/task_XXXX.csv) through a thin
+on-disk symlink layer -- see link_heldout below -- into the directory shape
+bo_work_dir_for expects.
 
-Run as a module from the BOLT repo root, which is what puts peptide_experiment
-on sys.path:
+Run as a module from the BOLT repo root:
 
-    # compute (needs a GPU / the oracle)
-    python -m experiments.eval2.cli generate_raw \\
-        --config peptide_experiment/configs/peptide_main_bolt.yaml \\
-        --arms-file experiments/eval2/arm_specs/main.yaml --task-sets heldout100
-
-    python -m experiments.eval2.cli incumbent \\
-        --config peptide_experiment/configs/peptide_main_bolt.yaml \\
-        --arms-file experiments/eval2/arm_specs/main.yaml --task-sets heldout100 \\
-        --out-dir experiments/eval2/results/main
-
-    python -m experiments.eval2.cli fixed_target_bo \\
-        --config peptide_experiment/configs/peptide_main_bolt.yaml \\
-        --arms-file experiments/eval2/arm_specs/main.yaml --task-sets heldout100 \\
-        --target-pool-sizes 100 --out-dir experiments/eval2/results/main
+    # one-time, after mol_experiment.cli eval has produced heldout/ results:
+    # symlink them into the eval_fixed_target_bo/<task_set>/<arm>-<milestone>__target<N>
+    # layout main_bo.py / main_results_table.py read (idempotent, safe to re-run).
+    python -m experiments.eval2.cli link_heldout \\
+        --run-dir runs/mol/mol_main_bolt --target-pool-size 1000
+    python -m experiments.eval2.cli link_heldout \\
+        --run-dir runs/mol/mol_main_orpt_h1 --target-pool-size 1000
 
     # figures (pure post-hoc, no GPU)
-    python -m experiments.eval2.cli fewshot --milestone 600 \\
-        --results-dir experiments/eval2/results/main \\
-        --out-dir experiments/eval2/results/peptide
+    python -m experiments.eval2.cli main_bo_fig1b \\
+        --config mol_experiment/configs/mol_eval_bolt.yaml \\
+        --bolt-run-dir runs/mol/mol_main_bolt --orpt-run-dir runs/mol/mol_main_orpt_h1 \\
+        --out-dir experiments/eval2/results/mol
 
-Sharding across GPUs is expressed with --arms / --milestones / --cuda-visible-devices
-against one arm-spec file; see pipelines/run_eval.sh.
+    python -m experiments.eval2.cli main_results_table \\
+        --config mol_experiment/configs/mol_eval_bolt.yaml \\
+        --bolt-run-dir runs/mol/mol_main_bolt --orpt-run-dir runs/mol/mol_main_orpt_h1 \\
+        --out-dir experiments/eval2/results/mol
 """
 
 from __future__ import annotations
@@ -38,8 +43,8 @@ from pathlib import Path
 from .compute import fixed_target_bo, generate_raw, incumbent, reports
 from .core.arms import load_arms
 from .core.pools import bo_k_checkpoints
-from .domains import peptide
-from .figures import ablation, fewshot, main_bo, scaling
+from .domains import mol as domain
+from .figures import ablation, fewshot, main_bo, main_results_table, scaling
 
 
 def _csv_list(raw: str | None) -> list[str] | None:
@@ -65,7 +70,7 @@ def _parse_run_dirs(pairs: list[str]) -> dict[str, Path]:
 
 def _load(args):
     """Shared setup for the compute subcommands: config, GPU pinning, arms."""
-    cfg = peptide.load_config(args.config)
+    cfg = domain.load_config(args.config)
     if args.cuda_visible_devices is not None:
         cfg = dataclasses.replace(cfg, cuda_visible_devices=str(args.cuda_visible_devices))
         # load_config() only sets this env var from the config *file's* own
@@ -118,25 +123,56 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--milestone", type=int, required=True)
     p.add_argument("--config", required=True, type=Path)
     p.add_argument("--run-dir", action="append", required=True, help="Repeatable ARM=PATH")
-    p.add_argument("--task-set", default="heldout100")
+    p.add_argument("--task-set", default="heldout")
     p.add_argument("--target-pool-size", type=int, default=None, help="Default: cfg.init_size")
+    p.add_argument("--out-dir", required=True, type=Path)
+
+    p = sub.add_parser("link_heldout", help="mol only: symlink mol_experiment.cli eval's heldout/ "
+                        "output into the eval_fixed_target_bo/ layout main_bo_fig1b/main_results_table read")
+    p.add_argument("--run-dir", required=True, type=Path, help="e.g. runs/mol/mol_main_bolt")
+    p.add_argument("--task-set", default="heldout")
+    p.add_argument("--target-pool-size", type=int, required=True, help="Must match the init pool size "
+                    "every unit under <run-dir>/heldout/ was actually evaluated at (eval_init_size)")
+
+    p = sub.add_parser("main_bo_fig1b", help="mol only: fig:main-bo, paper-Figure-1(b)-style, "
+                        "one line per milestone/n_experts per arm -- see figures/main_bo.py::generate_fig1b")
+    p.add_argument("--config", required=True, type=Path)
+    p.add_argument("--bolt-run-dir", required=True, type=Path)
+    p.add_argument("--orpt-run-dir", required=True, type=Path)
+    p.add_argument("--task-set", default="heldout")
+    p.add_argument("--target-pool-size", type=int, default=None, help="Default: cfg.init_size")
+    p.add_argument("--orpt-arm", default="ORPT-H1")
+    p.add_argument("--representative-milestones", default=None,
+                    help="Comma-separated BOLT/ORPT milestones shown against every baseline in the "
+                    "non-boltorpt PNGs (MTBO/OptFormer are always pinned to --single-milestone regardless). "
+                    "Default: figures/main_bo.py's own FIG1B_REPRESENTATIVE_MILESTONES (378).")
+    p.add_argument("--single-milestone", type=int, default=900, help="MTBO/OptFormer's fixed comparison point")
+    p.add_argument("--out-dir", required=True, type=Path)
+
+    p = sub.add_parser("main_results_table", help="mol only: tab:main-results")
+    p.add_argument("--config", required=True, type=Path)
+    p.add_argument("--bolt-run-dir", required=True, type=Path)
+    p.add_argument("--orpt-run-dir", required=True, type=Path)
+    p.add_argument("--task-set", default="heldout")
+    p.add_argument("--target-pool-size", type=int, default=None, help="Default: cfg.init_size")
+    p.add_argument("--orpt-arm", default="ORPT-H1")
     p.add_argument("--out-dir", required=True, type=Path)
 
     p = sub.add_parser("fewshot", help="fig:fewshot")
     p.add_argument("--milestone", type=int, required=True)
     p.add_argument("--results-dir", required=True, help="Comma-separated")
-    p.add_argument("--task-set", default="heldout100")
+    p.add_argument("--task-set", default="heldout")
     p.add_argument("--out-dir", required=True, type=Path)
 
     p = sub.add_parser("scaling", help="fig:scaling (init + finalbo PNGs)")
     p.add_argument("--results-dir", required=True, help="Comma-separated")
-    p.add_argument("--task-set", default="heldout100")
+    p.add_argument("--task-set", default="heldout")
     p.add_argument("--out-dir", required=True, type=Path)
 
     p = sub.add_parser("ablation", help="tab:ablation")
     p.add_argument("--milestone", type=int, required=True)
     p.add_argument("--results-dir", required=True, help="Comma-separated")
-    p.add_argument("--task-set", default="heldout100")
+    p.add_argument("--task-set", default="heldout")
     p.add_argument("--out-dir", required=True, type=Path)
 
     return parser
@@ -147,21 +183,21 @@ def main() -> None:
 
     if args.command == "generate_raw":
         cfg, specs, task_sets = _load(args)
-        generate_raw.run(peptide, cfg, specs, task_sets)
+        generate_raw.run(domain, cfg, specs, task_sets)
 
     elif args.command == "incumbent":
         cfg, specs, task_sets = _load(args)
-        incumbent.run(peptide, cfg, specs, task_sets, args.out_dir,
+        incumbent.run(domain, cfg, specs, task_sets, args.out_dir,
                       n_proposals_checkpoints=_int_list(args.n_proposals_checkpoints))
 
     elif args.command == "fixed_target_bo":
         cfg, specs, task_sets = _load(args)
-        fixed_target_bo.run(peptide, cfg, specs, task_sets, args.out_dir,
+        fixed_target_bo.run(domain, cfg, specs, task_sets, args.out_dir,
                             target_pool_sizes=_int_list(args.target_pool_sizes),
                             limit_tasks=args.limit_tasks)
 
     elif args.command == "baselines_report":
-        cfg = peptide.load_config(args.config)
+        cfg = domain.load_config(args.config)
         bo_calls = args.bo_calls if args.bo_calls is not None else max(bo_k_checkpoints(cfg))
         reports.run(_csv_list(args.results_dir), bo_calls)
 
@@ -194,6 +230,38 @@ def main() -> None:
             task_set=args.task_set,
             milestone=args.milestone,
             out_dir=args.out_dir,
+        )
+
+    elif args.command == "link_heldout":
+        from .domains.mol import link_heldout
+
+        link_heldout(args.run_dir, args.task_set, args.target_pool_size)
+
+    elif args.command == "main_bo_fig1b":
+        kwargs = {}
+        if args.representative_milestones is not None:
+            kwargs["representative_milestones"] = tuple(_int_list(args.representative_milestones))
+        main_bo.generate_fig1b(
+            config_path=args.config,
+            bolt_run_dir=args.bolt_run_dir,
+            orpt_run_dir=args.orpt_run_dir,
+            task_set=args.task_set,
+            out_dir=args.out_dir,
+            target_pool_size=args.target_pool_size,
+            orpt_arm=args.orpt_arm,
+            single_milestone=args.single_milestone,
+            **kwargs,
+        )
+
+    elif args.command == "main_results_table":
+        main_results_table.generate(
+            config_path=args.config,
+            bolt_run_dir=args.bolt_run_dir,
+            orpt_run_dir=args.orpt_run_dir,
+            task_set=args.task_set,
+            out_dir=args.out_dir,
+            target_pool_size=args.target_pool_size,
+            orpt_arm=args.orpt_arm,
         )
 
 

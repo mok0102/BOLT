@@ -10,11 +10,16 @@ actually produced the numbers.
 from __future__ import annotations
 
 # Slug used in output filenames (main_bo_<slug>.png, ablation_<slug>.tex, ...).
-DOMAIN_SLUG = "peptide"
+# UPDATE 2026-10-10: this branch is mol-dedicated -- domains/peptide.py is
+# unused dead code here (kept on disk, unreferenced), domains/mol.py is wired
+# in everywhere peptide used to be (see cli.py, figures/main_bo.py,
+# figures/main_results_table.py).
+DOMAIN_SLUG = "mol"
 
 # fig:scaling panel (a)'s representative k, per paper/experiments.tex.
 SCALING_K = 200
 
 # Arms fig:main-bo / fig:fewshot / fig:scaling expect, in paper-label space
-# (see figures/labels.py::paper_arm -- ORPT-H1 displays as "ORPT").
-MAIN_BO_ARMS = ("BOLT", "ORPT", "STBO", "MTBO", "POGPE", "SGPE", "OptFormer", "LLAMBO")
+# (see figures/labels.py::paper_arm -- ORPT-H1 displays as "ORPT"). No LLAMBO
+# -- it has no mol port (see domains/mol.py's own docstring).
+MAIN_BO_ARMS = ("BOLT", "ORPT", "STBO", "MTBO", "POGPE", "SGPE", "OptFormer")

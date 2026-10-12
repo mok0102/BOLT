@@ -2,6 +2,16 @@
 behind fig:fewshot (paper/experiments.tex sec:main-results, "Initialization
 and few-shot proposal quality").
 
+UPDATE 2026-10-11 (mol): "incumbent_mic"/"mean_incumbent_mic" below is now
+"incumbent_score"/"mean_incumbent_score" and carries NO sign flip -- the
+original `-max(values)` assumed peptide's maximize-internally/report-as-MIC
+convention (domains/peptide.py's own score_candidates returns -MIC). mol's
+domains.mol.score_candidates returns an already-maximize-oriented score
+(log10(1/IC50)), so negating it here would silently report the WORST
+candidate as the incumbent. Column renamed (not just un-flipped) since
+"_mic" is peptide-specific terminology; domains/mol.py's own OBJECTIVE_LABEL
+is the authoritative "what does this number mean" for either domain.
+
 For each (arm, milestone) and each n_proposals cutoff, reports (a) the
 incumbent -- best objective among the first n_proposals feasible proposals --
 and (b) the rejection ratio needed to draw that many, i.e. how many raw
@@ -28,11 +38,11 @@ DEFAULT_N_PROPOSALS_CHECKPOINTS = [1, 5, 10, 20, 50]
 
 PER_TASK_FIELDS = [
     "arm", "milestone", "task_set", "task_idx", "n_proposals",
-    "n_raw_total", "n_feasible_total", "draws_to_n_proposals", "rejection_rate_at_n_proposals", "incumbent_mic",
+    "n_raw_total", "n_feasible_total", "draws_to_n_proposals", "rejection_rate_at_n_proposals", "incumbent_score",
 ]
 SUMMARY_FIELDS = [
     "arm", "milestone", "task_set", "n_proposals",
-    "n_tasks", "coverage_rate_at_n_proposals", "mean_incumbent_mic", "mean_rejection_rate_at_n_proposals",
+    "n_tasks", "coverage_rate_at_n_proposals", "mean_incumbent_score", "mean_rejection_rate_at_n_proposals",
 ]
 
 
@@ -51,7 +61,7 @@ def compute_rows_for_task(
         if len(pool) < n_proposals:
             rows.append({
                 **base, "n_proposals": n_proposals, "n_raw_total": n_raw_total, "n_feasible_total": len(pool),
-                "draws_to_n_proposals": None, "rejection_rate_at_n_proposals": None, "incumbent_mic": None,
+                "draws_to_n_proposals": None, "rejection_rate_at_n_proposals": None, "incumbent_score": None,
             })
             continue
         draws_to_n_proposals = pool[n_proposals - 1][1]
@@ -60,7 +70,7 @@ def compute_rows_for_task(
             **base, "n_proposals": n_proposals, "n_raw_total": n_raw_total, "n_feasible_total": len(pool),
             "draws_to_n_proposals": draws_to_n_proposals,
             "rejection_rate_at_n_proposals": 1 - n_proposals / draws_to_n_proposals,
-            "incumbent_mic": -max(values) if values else None,
+            "incumbent_score": max(values) if values else None,  # no sign flip -- see module docstring
         })
     return rows
 
@@ -86,13 +96,13 @@ def summarize(rows: list[dict]) -> list[dict]:
         groups.setdefault(key, []).append(row)
     summary = []
     for (arm, milestone, task_set, n_proposals), group_rows in sorted(groups.items()):
-        sufficient = [r for r in group_rows if r["incumbent_mic"] is not None]
+        sufficient = [r for r in group_rows if r["incumbent_score"] is not None]
         summary.append({
             "arm": arm, "milestone": milestone, "task_set": task_set, "n_proposals": n_proposals,
             "n_tasks": len(group_rows),
             "coverage_rate_at_n_proposals": len(sufficient) / len(group_rows) if group_rows else None,
-            "mean_incumbent_mic": (
-                sum(r["incumbent_mic"] for r in sufficient) / len(sufficient) if sufficient else None
+            "mean_incumbent_score": (
+                sum(r["incumbent_score"] for r in sufficient) / len(sufficient) if sufficient else None
             ),
             "mean_rejection_rate_at_n_proposals": (
                 sum(r["rejection_rate_at_n_proposals"] for r in sufficient) / len(sufficient) if sufficient else None

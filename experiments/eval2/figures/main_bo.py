@@ -2,15 +2,26 @@
 one line per arm, at a single (usually final) milestone.
 
 Unlike the other figures here, this one does not read a summary CSV: it
-replays the dense per-task BO trajectories compute/fixed_target_bo.py wrote
-and averages them. Deciding which trajectory rows even count requires the
-feasibility check that only the domain knows, so this module calls
-domains.peptide.running_best_series rather than reducing the CSV itself --
-an earlier version took a plain cummin over every row, including infeasible
-ones, and was wrong.
+replays the dense per-task BO trajectories (read, not re-run -- see
+domains/mol.py's own docstring on what eval2's compute/ engines were never
+wired up to produce for mol) and averages them. Deciding which trajectory
+rows even count requires the feasibility check that only the domain knows, so
+this module calls domain.running_best_series rather than reducing the CSV
+itself -- an earlier version (peptide's) took a plain cummin over every row,
+including infeasible ones, and was wrong.
 
-Plotted y-values are the domain's own reported objective (MIC for peptide),
-matching what compute/incumbent.py records for fig:fewshot.
+Plotted y-values are the domain's own reported objective (mol's
+log10(1/IC50), already maximize-oriented -- unlike peptide's MIC, no sign
+flip anywhere in this file; see domains/mol.py).
+
+UPDATE 2026-10-10 (mol conversion): the log y-axis / multiplicative error
+band this file used for peptide's MIC (strictly positive, roughly
+log-normal) is WRONG for mol's score, which can be <= 0 for a weak-binding
+candidate and has no particular log-normal structure -- plotting it on a log
+axis would silently clip or hide those points, and a multiplicative band
+around a value near/below zero is nonsensical. Default yscale is "linear"
+here and the spread band is a plain (not log-space) std, additive around the
+mean -- see _arm_curve_stats and _render_fig1b.
 """
 
 from __future__ import annotations
@@ -24,7 +35,7 @@ import pandas as pd
 
 from ..core.arms import ArmSpec, bo_work_dir_for
 from ..core.spec import DOMAIN_SLUG
-from ..domains import peptide
+from ..domains import mol as domain
 from . import style
 from .labels import paper_arm
 
@@ -35,15 +46,15 @@ from .labels import paper_arm
 # never exists (STBO-600) and silently drops them from the whole figure, so
 # they always get their own milestone=0 here regardless of what every other
 # arm is plotted at.
-MILESTONE_INDEPENDENT_ARMS = ("STBO", "LLAMBO")
+MILESTONE_INDEPENDENT_ARMS = ("STBO",)  # mol has no LLAMBO port (domains/mol.py)
 
 
 def _available_task_ids(cfg, run_dir: Path, task_set: str, arm: str, milestone: int, pool_size: int) -> tuple[Path, set]:
     work_dir = bo_work_dir_for(ArmSpec(arm=arm, milestone=milestone, run_dir=run_dir), task_set, pool_size)
     available = {
         task_id
-        for task_id in peptide.task_indices(cfg, task_set)
-        if (work_dir / peptide.trajectory_csv_name(task_id)).exists()
+        for task_id in domain.task_indices(cfg, task_set)
+        if (work_dir / domain.trajectory_csv_name(task_id)).exists()
     }
     return work_dir, available
 
@@ -51,14 +62,14 @@ def _available_task_ids(cfg, run_dir: Path, task_set: str, arm: str, milestone: 
 def _arm_curve(cfg, work_dir: Path, task_ids, oracle_budget: int) -> pd.Series | None:
     series_list = []
     for task_id in task_ids:
-        csv_path = work_dir / peptide.trajectory_csv_name(task_id)
+        csv_path = work_dir / domain.trajectory_csv_name(task_id)
         # Per-task actual pool size, not the blanket pool_size argument: a
         # directory can mix full-target tasks with "fixed budget" tasks
         # whose real init pool is smaller (see main_results_table.py's
         # ROW_SPECS comment) -- using pool_size for those would misindex
         # oracle_calls=0 for exactly those tasks.
-        real_pool_size = peptide.read_pool_size(work_dir, task_id)
-        series = peptide.running_best_series(cfg, task_id, csv_path, real_pool_size)
+        real_pool_size = domain.read_pool_size(work_dir, task_id)
+        series = domain.running_best_series(cfg, task_id, csv_path, real_pool_size)
         series_list.append(series.loc[:oracle_budget])
     if not series_list:
         return None
@@ -71,23 +82,25 @@ def _arm_curve_stats(cfg, work_dir: Path, task_ids, oracle_budget: int) -> tuple
     from _arm_curve rather than changing its return shape, since generate()
     (run_eval.sh's regular pipeline) only ever needs the mean.
 
-    The spread is std(log(MIC)), not std(MIC): every fig1b plot puts MIC on
-    a log axis, and a handful of tasks with a much larger best-MIC (still
-    well within the same arm) can push a plain linear std well past the
-    mean itself, so mean-std goes negative and the band explodes toward
-    -inf on a log scale. log-space std, applied multiplicatively around the
-    (unchanged) arithmetic mean in _render_fig1b, always stays positive.
+    The spread is a plain (linear-space) std, applied ADDITIVELY around the
+    mean in _render_fig1b -- NOT peptide's std(log(MIC)) applied
+    multiplicatively. That trick existed only because peptide's MIC is
+    strictly positive and roughly log-normal, so a plain std could push
+    mean-std negative and blow up a log-scale band; mol's score can be <= 0
+    (log10(1/IC50) for a weak binder) and isn't guaranteed log-normal, so
+    np.log() on it can hand back NaN/-inf and silently corrupt the band. A
+    linear std/additive band has no such precondition.
     """
     series_list = []
     for task_id in task_ids:
-        csv_path = work_dir / peptide.trajectory_csv_name(task_id)
-        real_pool_size = peptide.read_pool_size(work_dir, task_id)
-        series = peptide.running_best_series(cfg, task_id, csv_path, real_pool_size)
+        csv_path = work_dir / domain.trajectory_csv_name(task_id)
+        real_pool_size = domain.read_pool_size(work_dir, task_id)
+        series = domain.running_best_series(cfg, task_id, csv_path, real_pool_size)
         series_list.append(series.loc[:oracle_budget])
     if not series_list:
         return None, None
     df = pd.concat(series_list, axis=1)
-    return df.mean(axis=1, skipna=True), np.log(df).std(axis=1, skipna=True)
+    return df.mean(axis=1, skipna=True), df.std(axis=1, skipna=True)
 
 
 def generate(
@@ -98,7 +111,7 @@ def generate(
     out_dir: Path,
     target_pool_size: int | None = None,
 ) -> Path | None:
-    cfg = peptide.load_config(str(config_path))
+    cfg = domain.load_config(str(config_path))
     pool_size = target_pool_size if target_pool_size is not None else cfg.init_size
 
     # Restrict every arm's mean to the SAME task_idx subset (the intersection
@@ -157,7 +170,7 @@ def generate(
 
     style.style_axis(ax)
     ax.set_xlabel("Oracle calls after initialization")
-    ax.set_ylabel("Best objective found")
+    ax.set_ylabel(domain.OBJECTIVE_LABEL)
     style.place_legend(ax)
     return style.savefig(fig, out_dir, f"main_bo_{DOMAIN_SLUG}")
 
@@ -179,14 +192,24 @@ FIG1B_BOLTORPT_MILESTONES: tuple[int, ...] = (126, 252, 378, 630, 900)  # boltor
 FIG1B_N_EXPERTS: tuple[int, ...] = (5, 10, 20)
 
 
-def _shade(base_color: str, frac: float, alpha_range: tuple[float, float] = (0.35, 1.0)):
-    """base_color (style.ARM_COLOR's hex/alpha) at a given 0..1 position in a
+def _shade(base_color: str, frac: float, tint_range: tuple[float, float] = (0.55, 0.0)):
+    """base_color (style.ARM_COLOR's hex, solid) at a given 0..1 position in a
     T-indexed family, lighter for low T and full-strength for high T -- the
     paper's BOLT-T1/BOLT-T2 convention, without needing a distinct color per
-    line (every line in a family keeps the arm's one fixed hue)."""
+    line (every line in a family keeps the arm's one fixed hue).
+
+    A solid lightness tint toward white (sRGB blend), NOT alpha -- an earlier
+    version used alpha (0.35-1.0), which is exactly what pushed the rendered
+    palette below the dataviz skill's chroma floor and made two 3-line
+    families (POGPE/SGPE) nearly indistinguishable from each other and from
+    other arms once composited over the chart surface (see style.py's own
+    docstring, which has the validator readout). A solid tint stays at full
+    alpha=1.0 throughout the ramp -- the low-T end is a paler version of the
+    SAME hue, not a wash toward whatever happens to be underneath it."""
     r, g, b, _a = mcolors.to_rgba(base_color)
-    lo, hi = alpha_range
-    return (r, g, b, lo + frac * (hi - lo))
+    lo, hi = tint_range  # lo = tint fraction at frac=0 (lightest), hi = at frac=1 (full strength)
+    t = lo + frac * (hi - lo)
+    return (r + (1 - r) * t, g + (1 - g) * t, b + (1 - b) * t, 1.0)
 
 
 FIG1B_FIGSIZE: tuple[float, float] = (style.FIGSIZE[0] * 2, style.FIGSIZE[1] * 2)  # same aspect ratio, 2x pixels at the same DPI
@@ -203,7 +226,7 @@ FIG1B_TICK_LABEL_FONTSIZE = 12  # not the full 2x (16) -- x-axis tick numbers ru
 
 def _fig1b_series(cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, pool_size: int,
                    milestones: tuple[int, ...], n_experts: tuple[int, ...], single_milestone: int,
-                   orpt_arm: str = "ORPT-MI") -> list[dict]:
+                   orpt_arm: str = "ORPT-H1") -> list[dict]:
     """Collect every line fig1b can plot -- (arm, series_key, work_dir,
     task_ids, color, label) -- computed once and shared by every output
     variant (full/log/boltorpt-zoom), so they never disagree on which tasks
@@ -285,7 +308,7 @@ def _fig1b_series(cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, po
 # intentional one-off exception to style.py's "color = arm identity"
 # convention, since this figure's whole point is comparing the SAME T
 # across two arms, not telling ~20 different arms apart.
-FIG1B_BOLTORPT_LINESTYLE: dict[str, str] = {"BOLT": "--", "ORPT-MI": "-", "ORPT-H1": "-"}
+FIG1B_BOLTORPT_LINESTYLE: dict[str, str] = {"BOLT": "--", "ORPT-H1": "-"}
 
 
 def _boltorpt_colors(milestones: tuple[int, ...]) -> dict[int, str]:
@@ -296,7 +319,7 @@ def _boltorpt_colors(milestones: tuple[int, ...]) -> dict[int, str]:
 
 def _boltorpt_specs(cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, pool_size: int,
                      milestones: tuple[int, ...] = FIG1B_ALL_MILESTONES,
-                     orpt_arm: str = "ORPT-MI") -> list[dict]:
+                     orpt_arm: str = "ORPT-H1") -> list[dict]:
     """BOLT/ORPT-MI at every milestone -- this figure is the dedicated,
     full-detail BOLT-vs-ORPT-MI comparison (the decluttered main fig1b
     figure only keeps FIG1B_REPRESENTATIVE_MILESTONES) -- colored by
@@ -322,7 +345,7 @@ def _boltorpt_specs(cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, 
 
 
 def _render_fig1b(cfg, specs: list[dict], out_dir: Path, name: str,
-                   arms: tuple[str, ...] | None = None, yscale: str = "log", xscale: str = "linear",
+                   arms: tuple[str, ...] | None = None, yscale: str = "linear", xscale: str = "linear",
                    show_std: bool = False) -> Path | None:
     style.apply_rcparams()
     fig, ax = plt.subplots(figsize=FIG1B_FIGSIZE)
@@ -336,21 +359,21 @@ def _render_fig1b(cfg, specs: list[dict], out_dir: Path, name: str,
         if mean is None:
             continue
         if show_std:
-            # Multiplicative band (mean * exp(-+log_std)) around the
-            # unchanged arithmetic mean -- see _arm_curve_stats for why this
-            # is log_std, not std. alpha=0.15: visible without drowning out
-            # the mean lines underneath, since several arms' bands overlap.
-            spread = np.exp(log_std.to_numpy())
+            # Additive band (mean +- std) -- see _arm_curve_stats for why
+            # this is a linear std, not peptide's log-space one. alpha=0.15:
+            # visible without drowning out the mean lines underneath, since
+            # several arms' bands overlap.
+            spread = log_std.to_numpy()
             mean_arr = mean.to_numpy()
-            ax.fill_between(mean.index, mean_arr / spread, mean_arr * spread,
+            ax.fill_between(mean.index, mean_arr - spread, mean_arr + spread,
                              color=spec["color"], alpha=0.15, linewidth=0)
         ax.plot(mean.index, mean.to_numpy(), color=spec["color"], linestyle=spec.get("linestyle", "-"),
                 linewidth=style.LINEWIDTH, label=spec["label"])
         plotted_any = True
-        for oracle_calls, best_mic, log_std_mic in zip(mean.index, mean.to_numpy(), log_std.to_numpy()):
+        for oracle_calls, best_score, std_score in zip(mean.index, mean.to_numpy(), log_std.to_numpy()):
             rows.append({
                 "arm": spec["arm"], "milestone": spec["series_key"], "n_tasks": len(spec["task_ids"]),
-                "oracle_calls": oracle_calls, "mean_best_mic": best_mic, "log_std_best_mic": log_std_mic,
+                "oracle_calls": oracle_calls, "mean_best_score": best_score, "std_best_score": std_score,
             })
 
     if not plotted_any:
@@ -360,7 +383,7 @@ def _render_fig1b(cfg, specs: list[dict], out_dir: Path, name: str,
 
     style.style_axis(ax)
     ax.set_xlabel("Oracle calls after initialization", fontsize=FIG1B_AXIS_LABEL_FONTSIZE)
-    ax.set_ylabel("Best MIC found", fontsize=FIG1B_AXIS_LABEL_FONTSIZE)
+    ax.set_ylabel("Best score found", fontsize=FIG1B_AXIS_LABEL_FONTSIZE)
     # which="both": the log y-axis has minor ticks too (2,3,4,6x10^1, ...)
     # -- tick_params defaults to which="major" only, which left minor tick
     # labels at rcParams' unscaled 8pt while major ticks (10^1, 10^2) got
@@ -394,26 +417,29 @@ def generate_fig1b(
     all_milestones: tuple[int, ...] = FIG1B_BOLTORPT_MILESTONES,
     n_experts: tuple[int, ...] = FIG1B_N_EXPERTS,
     single_milestone: int = 900,
-    orpt_arm: str = "ORPT-MI",
+    orpt_arm: str = "ORPT-H1",
 ) -> dict[str, Path | None]:
     """Writes three PNG+CSV pairs sharing the same underlying series (see
-    _fig1b_series). Log y-axis is the default (baselines sit at 26-44 MIC,
-    BOLT/ORPT-MI at 6-16 -- a linear axis compresses BOLT/ORPT-MI's own
-    T-driven improvement almost flat):
-      - main_bo_fig1b_<domain>: every arm (BOLT/ORPT-MI only at
+    _fig1b_series). Linear y-axis is the default (mol's score can be <= 0 and
+    is not guaranteed log-normal, unlike peptide's strictly-positive MIC --
+    see this file's module docstring; a log axis would silently clip or hide
+    non-positive points):
+      - main_bo_fig1b_<domain>: every arm (BOLT/ORPT-H1 only at
         representative_milestones -- the full per-T trend belongs on the
         dedicated boltorpt figure below, not repeated here among ~20 other
-        lines), log y-axis.
-      - main_bo_fig1b_<domain>_linear: same lines, linear y-axis (kept for
-        reference alongside the log default).
-      - main_bo_fig1b_<domain>_boltorpt: BOLT/ORPT-MI only, at
+        lines), linear y-axis.
+      - main_bo_fig1b_<domain>_log: same lines, log y-axis (kept only for a
+        shape comparison against the peptide paper's own fig1b convention --
+        any task/oracle-calls point with a non-positive mean is silently
+        dropped by matplotlib on this one, watch for a gap).
+      - main_bo_fig1b_<domain>_boltorpt: BOLT/ORPT-H1 only, at
         all_milestones (a display-density-reduced subset, FIG1B_BOLTORPT_
         MILESTONES by default -- not literally every trained checkpoint;
-        see that constant), log y-axis auto-scaled to just their range,
+        see that constant), linear y-axis auto-scaled to just their range,
         colored by milestone (not arm) so same-T lines are directly
         comparable -- see _boltorpt_specs.
     """
-    cfg = peptide.load_config(str(config_path))
+    cfg = domain.load_config(str(config_path))
     pool_size = target_pool_size if target_pool_size is not None else cfg.init_size
     specs = _fig1b_series(cfg, bolt_run_dir, orpt_run_dir, task_set, pool_size, representative_milestones,
                            n_experts, single_milestone, orpt_arm=orpt_arm)
@@ -423,6 +449,6 @@ def generate_fig1b(
     base = f"main_bo_fig1b_{DOMAIN_SLUG}"
     return {
         "full": _render_fig1b(cfg, specs, out_dir, base),
-        "full_linear": _render_fig1b(cfg, specs, out_dir, f"{base}_linear", yscale="linear"),
+        "full_log": _render_fig1b(cfg, specs, out_dir, f"{base}_log", yscale="log"),
         "boltorpt": _render_fig1b(cfg, boltorpt_specs, out_dir, f"{base}_boltorpt"),
     }

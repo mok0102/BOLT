@@ -1,10 +1,9 @@
-"""tab:main-results (peptide half) -- one CSV + one bare tabular* snippet
-mirroring ablation.py's csv+tex twin, but reading raw per-task BO
-trajectories directly (peptide.running_best_series) rather than a summary
-CSV: runs/lorarank_8's fixed_target_bo output was produced by a one-off
-parallel sweep script that never wrote summary_fixed_target_bo.csv /
-per_task_fixed_target_bo.csv, only the dense per-task task_XXXX.csv files
-main_bo.py's fig1b already reads -- see main_bo._available_task_ids.
+"""tab:main-results (mol half) -- one CSV + one bare tabular* snippet mirroring
+ablation.py's csv+tex twin, but reading raw per-task BO trajectories directly
+(domain.running_best_series) rather than a summary CSV, matching main_bo.py's
+fig1b -- see main_bo._available_task_ids. mol has no summary_fixed_target_bo.csv
+writer wired up either (domains/mol.py's own docstring), so this reads the
+same already-computed task_XXXX.csv files fig1b does.
 
 Each row picks whatever milestone/n_experts that arm's data actually has;
 see ROW_SPECS below for which checkpoint each one is pinned to and why.
@@ -17,19 +16,19 @@ from pathlib import Path
 import pandas as pd
 
 from ..core.spec import DOMAIN_SLUG
-from ..domains import peptide
+from ..domains import mol as domain
 from .main_bo import _available_task_ids
 
 # (arm, milestone, run_dir_key, row_label). run_dir_key selects bolt_run_dir
 # vs orpt_run_dir (below); row_label is the paper's tab:main-results method
-# name, suffixed with -<milestone> for BOLT/ORPT-MI since they get TWO rows
+# name, suffixed with -<milestone> for BOLT/ORPT-H1 since they get TWO rows
 # each (630 and 900) instead of one. Both are reported deliberately: BOLT and
-# ORPT-MI converge at milestone=900 (visible in the boltorpt figure's own
+# ORPT-H1 converge at milestone=900 (visible in the boltorpt figure's own
 # 126-900 sweep), and showing only 630 (where the gap is largest) while
 # MTBO/OptFormer are stuck at 900 (their only available checkpoint -- 378/630
 # data does not exist for these two arms) would selectively hide that
 # convergence. POGPE/SGPE use n_experts=20; STBO has no milestone axis at all.
-def _row_specs(orpt_arm: str = "ORPT-MI") -> list[tuple[str, int, str, str]]:
+def _row_specs(orpt_arm: str = "ORPT-H1") -> list[tuple[str, int, str, str]]:
     return [
         ("BOLT", 630, "bolt", "BOLT-630"),
         ("BOLT", 900, "bolt", "BOLT-900"),
@@ -43,14 +42,13 @@ def _row_specs(orpt_arm: str = "ORPT-MI") -> list[tuple[str, int, str, str]]:
     ]
 
 
-# Kept as a module-level constant too (ORPT-MI, the original arm) since
+# Kept as a module-level constant too (ORPT-H1, the real mol arm) since
 # nothing outside this module references ROW_SPECS directly today, but a
 # future caller doing so should still see the same default as before.
 ROW_SPECS: list[tuple[str, int, str, str]] = _row_specs()
-# LLAMBO has no raw/BO data anywhere under runs/lorarank_8 (never run in this
-# sweep) -- included as an unfilled row so the table shape still matches
-# tab:main-results, per that table's own "dashes are unfilled placeholders"
-# convention.
+# LLAMBO has no mol port at all (domains/mol.py's own docstring) -- included
+# as an unfilled row so the table shape still matches tab:main-results, per
+# that table's own "dashes are unfilled placeholders" convention.
 NO_DATA_ROWS: list[str] = ["LLAMBO"]
 
 
@@ -63,11 +61,11 @@ def _per_task_endpoints(cfg, work_dir: Path, task_ids, oracle_budget: int) -> tu
     inits: list[float] = []
     finals: list[float] = []
     for task_id in task_ids:
-        csv_path = work_dir / peptide.trajectory_csv_name(task_id)
+        csv_path = work_dir / domain.trajectory_csv_name(task_id)
         # Per-task actual pool size (see main_bo.py's _arm_curve for why):
         # a "fixed budget" task's real init pool can be smaller than pool_size.
-        real_pool_size = peptide.read_pool_size(work_dir, task_id)
-        series = peptide.running_best_series(cfg, task_id, csv_path, real_pool_size)
+        real_pool_size = domain.read_pool_size(work_dir, task_id)
+        series = domain.running_best_series(cfg, task_id, csv_path, real_pool_size)
         init_val = series.get(0)
         if init_val is not None and pd.notna(init_val):
             inits.append(float(init_val))
@@ -78,7 +76,7 @@ def _per_task_endpoints(cfg, work_dir: Path, task_ids, oracle_budget: int) -> tu
 
 
 def build_rows(cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, pool_size: int,
-               orpt_arm: str = "ORPT-MI") -> list[dict]:
+               orpt_arm: str = "ORPT-H1") -> list[dict]:
     run_dirs = {"bolt": bolt_run_dir, "orpt": orpt_run_dir}
     rows: list[dict] = []
     for arm, milestone, run_dir_key, label in _row_specs(orpt_arm):
@@ -118,7 +116,7 @@ def to_latex(rows: list[dict]) -> str:
     lines = [
         r"\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lcc@{}}",
         r"\toprule",
-        r"Method & Initialization $\downarrow$ & Final BO $\downarrow$ \\",
+        r"Method & Initialization $\uparrow$ & Final BO $\uparrow$ \\",  # mol maximizes (log10(1/IC50)), not minimizes like peptide\'s MIC
         r"\midrule",
     ]
     for row in rows:
@@ -136,9 +134,9 @@ def generate(
     task_set: str,
     out_dir: Path,
     target_pool_size: int | None = None,
-    orpt_arm: str = "ORPT-MI",
+    orpt_arm: str = "ORPT-H1",
 ) -> Path | None:
-    cfg = peptide.load_config(str(config_path))
+    cfg = domain.load_config(str(config_path))
     pool_size = target_pool_size if target_pool_size is not None else cfg.init_size
     rows = build_rows(cfg, bolt_run_dir, orpt_run_dir, task_set, pool_size, orpt_arm=orpt_arm)
 
