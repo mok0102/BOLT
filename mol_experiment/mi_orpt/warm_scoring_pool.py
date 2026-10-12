@@ -61,6 +61,15 @@ def _score_chunk_in_worker(payload: dict) -> tuple[bool, list[float] | str]:
             system_prompt=payload["system_prompt"],
             batch_size=payload["batch_size"],
         )
+        # Scoring a 32 x ~900-token batch over a 152k vocab leaves tens of GB in torch's
+        # caching allocator (measured ~63 GiB held by one scoring worker). That is idle
+        # between chunks but still counts against the GPU, and on a shared GPU it was the
+        # difference between fitting and the 2026-10-06 pair-construction OOM
+        # (this worker's cache + another tenant's ~100 GB filled all 178 GiB).
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
         return True, log_probs
     except Exception as e:  # noqa: BLE001 -- reported to caller, not swallowed
         return False, repr(e)

@@ -95,7 +95,14 @@ sft_epochs: 5
 # below (SFT 32/device x 8 = 256, DPO 16/device x 8 = 128, same as the earlier
 # 4 x 64 / 4 x 32 for milestones <= 504-630). Applies from the first stage run after the
 # restart; milestones trained earlier on 4 GPUs are unchanged.
-mi_parallel_gpus: ["0", "1", "2", "3", "4", "5", "6", "7"]
+# UPDATE 2026-10-07: back to GPUs 0-3 (4 GPUs). Another tenant now sits on GPUs 4-7
+# (~100 GB each, 100% util): ORPT-504's DPO OOM'd there on GPU 6 five times in a row
+# (65 GB of ours + ~100 GB of theirs > 178 GB; the pair-construction OOM of 2026-10-06
+# was the same collision). 0-3 are free. Global batches are held constant with
+# gradient accumulation (SFT 4x32x2 = 256, DPO 4x16x2 = 128) -- see the two
+# torchtune_config entries below. Milestones trained earlier on 8 GPUs keep their
+# checkpoints (BOLT-378/504, ORPT-378 at 8 x 32 / 8 x 16, same global batch).
+mi_parallel_gpus: ["0", "1", "2", "3"]
 cuda_visible_devices: "0"
 
 build_orpt: true
@@ -134,7 +141,7 @@ mi_max_tasks_per_milestone: null
 # 32: 14.8, 48: 18.0 (calls/s; 192 calls = 1 task). The per-task serial parts of
 # build_pairs (reference-model scoring on GPU, bank building) are not in that number, so
 # the real rate is lower; measured live after launch.
-mi_onestep_workers_per_gpu: 4
+mi_onestep_workers_per_gpu: 8  # 4 GPUs x 8 = 32 workers (UPDATE 2026-10-07; was 8 GPUs x 4)
 
 # orpt_max_pair_tokens=935 -- DPO-stage length filter, added 2026-10-03 after
 # ORPT-504's DPO OOM'd at step 2 (batch_size 32/device, a ~958-token padded
@@ -173,8 +180,8 @@ orpt_max_pair_tokens: null
 # both with gradient_accumulation_steps=1. Sample sharding/order differs with
 # 8 ranks, so not bit-identical to 4-GPU runs. (The comments above describe the
 # original 4-GPU bsz64/bsz32 values.)
-torchtune_config: qwen_2_5_3B_lora_bsz32.yaml
-orpt_torchtune_config: qwen_2_5_3B_lora_dpo_bsz16.yaml
+torchtune_config: qwen_2_5_3B_lora_bsz32_accum2.yaml
+orpt_torchtune_config: qwen_2_5_3B_lora_dpo_bsz16_accum2.yaml
 
 # Candidate-generation CPU sub-pool (optimization/mol/mol_generation_pool.py):
 # splits each BO step's n_candidates=200 generate-and-filter call across 4

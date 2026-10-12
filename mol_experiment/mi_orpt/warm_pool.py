@@ -33,6 +33,10 @@ import os
 from concurrent.futures import ProcessPoolExecutor
 
 
+OOM_MAX_ATTEMPTS = 20
+OOM_RETRY_SLEEP_S = 30
+
+
 def _init_mol_worker(gpu_queue) -> None:
     from mol_experiment.worker_env import limit_cpu_threads
 
@@ -47,21 +51,42 @@ def _run_one_step_in_worker(payload: dict) -> tuple[bool, float | str]:
     propagate raw across the process boundary, but the caller still
     re-raises (matches one_step_evaluator.py's own serial-path fail-fast
     behavior -- no new swallowing/retry logic)."""
+    import time
+
     try:
         from mol_experiment.mi_orpt.one_step_evaluator import run_one_step_pool
-
-        u1 = run_one_step_pool(
-            payload["cfg"],
-            payload["task_idx"],
-            payload["pool_seqs"],
-            payload["pool_ys"],
-            payload["work_dir"],
-            payload["run_id"],
-            payload["seed"],
-        )
-        return True, u1
     except Exception as e:  # noqa: BLE001 -- reported to caller, not swallowed
         return False, repr(e)
+
+    for attempt in range(1, OOM_MAX_ATTEMPTS + 1):
+        try:
+            u1 = run_one_step_pool(
+                payload["cfg"],
+                payload["task_idx"],
+                payload["pool_seqs"],
+                payload["pool_ys"],
+                payload["work_dir"],
+                payload["run_id"],
+                payload["seed"],
+            )
+            return True, u1
+        except Exception as e:  # noqa: BLE001 -- reported to caller, not swallowed
+            # CUDA OOM on a GPU shared with another tenant is transient contention, not a
+            # property of this call: the call is deterministic given its seed and writes
+            # its CSV only at the very end, so retrying cannot change the result. Retried
+            # a bounded number of times and printed every time; anything else, and an OOM
+            # that outlasts the budget, is reported to the caller exactly as before.
+            if type(e).__name__ != "OutOfMemoryError" or attempt == OOM_MAX_ATTEMPTS:
+                return False, repr(e)
+            print(f"[warm_pool] WARNING {payload['run_id']}: CUDA OOM on attempt {attempt}/{OOM_MAX_ATTEMPTS} "
+                  f"(shared GPU?), retrying in {OOM_RETRY_SLEEP_S}s")
+            try:
+                import torch
+
+                torch.cuda.empty_cache()
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(OOM_RETRY_SLEEP_S)
 
 
 def create_mol_pool(gpus: list[str]) -> ProcessPoolExecutor:
