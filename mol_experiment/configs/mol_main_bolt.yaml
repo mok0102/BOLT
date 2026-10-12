@@ -60,3 +60,17 @@ torchtune_config: qwen_2_5_3B_lora_bsz32_accum2.yaml
 # (~212/224 cores idle) -- see mol_experiment/warm_task_pool.py's own
 # docstring for the task-level parallelism this stacks on top of.
 generation_workers: 4
+
+# Heldout evaluation / baselines (decided 2026-10-05). Eval protocol = the same as
+# training (init 1000, 5000 BO-phase oracle calls), applied identically to every arm.
+# This is the config baseline checkpoints are read from (MTBO-<m>, GPExperts-<n>,
+# OptFormer-<m> under this run's checkpoints/).
+eval_init_size: 1000
+eval_oracle_budget: 5000
+# OptFormer: 20 history lines per prompt (~124 tokens each measured, so ~2.5k tokens per
+# example) x 50 windows per task (m=900 -> 45,000 examples). A memory-fitting choice
+# versus peptide's 100 history lines (~12k tokens), NOT quality-validated. History-only
+# prompt (no target protein / seed), same as peptide's OptFormer. Per-device batch size
+# for OptFormer SFT is still to be measured once a GPU is free.
+optformer_context_length: 20
+optformer_windows_per_task: 50

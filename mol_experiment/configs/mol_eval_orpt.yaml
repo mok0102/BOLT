@@ -1,0 +1,20 @@
+# Heldout-evaluation config (used by `mol_experiment.cli eval|eval_summary|train_mtbo|train_gp_experts|
+# train_optformer`), decided 2026-10-09. Points at mol_main_orpt_h1's run dir (checkpoints, trajectories, and
+# the heldout/ output tree). Unlike the training configs, cuda_visible_devices is deliberately
+# NOT set: load_config would overwrite the per-process CUDA_VISIBLE_DEVICES that selects the
+# GPU for each shard, so the launching shell chooses it. Protocol is identical for every arm:
+# init pool 1000, 5000 BO-phase oracle calls, the manifest's fixed 50 heldout tasks.
+# Baseline checkpoints (MTBO-<m>, GPExperts-<n>, OptFormer-<m>) live in mol_main_bolt's run dir, so
+# baselines are always run through mol_eval_bolt.yaml.
+experiment_id: mol_main_orpt_h1
+milestones: [126, 252, 378, 504, 630, 756, 900]
+oracle_budget: 5000
+init_size: 1000
+bsz: 50
+sft_epochs: 5
+mi_parallel_gpus: ["4", "5", "6", "7"]
+generation_workers: 4
+eval_init_size: 1000
+eval_oracle_budget: 5000
+optformer_context_length: 20
+optformer_windows_per_task: 50

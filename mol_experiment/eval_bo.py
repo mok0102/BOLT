@@ -4,11 +4,16 @@ mol_run_bo) and report best-objective-at-k.
 
 Mirrors the shape of experiments/eval2/compute/fixed_target_bo.py (read-only
 reference, never imported -- isolation contract; experiments/ has no mol
-domain) restricted to the two LLM arms mol has: BOLT (SFT checkpoint) and
-ORPT-H1 (DPO checkpoint). Baseline arms (STBO/MTBO/POGPE/SGPE/OptFormer/
-LLAMBO) are not ported for mol; ARM_CHECKPOINT_DIR below is the one dispatch
-point a baseline branch would extend, and an unsupported arm raises rather
-than silently falling back to something else.
+domain). Arms:
+- LLM arms, init pool sampled from the arm's checkpoint: BOLT (SFT) and ORPT-H1 (DPO).
+- Baseline arms (mol_experiment/baselines/), all seeded from ONE shared
+  mutation-init pool per task (heldout/shared_mutation_init, built once by
+  steps.mol_build_mutation_init, copied into each arm dir) so every baseline starts from
+  the identical set: STBO (fresh GP, plain mol_run_bo), MTBO (pretrained shared GP),
+  POGPE / SGPE (PoE of per-task GP experts; the "milestone" argument is the expert
+  count n_experts, overloaded exactly as in peptide), OptFormer (fine-tuned LLM
+  proposes from the running history). LLAMBO is not ported; an unsupported arm raises.
+Baseline checkpoints are read from cfg.checkpoints_dir, i.e. pass the BOLT run's config.
 
 Layout: one directory per (arm, milestone) under cfg.heldout_dir():
     <run_dir>/heldout/<arm>-<milestone>/
@@ -34,22 +39,60 @@ from __future__ import annotations
 import csv
 import dataclasses
 import json
+import time
 from pathlib import Path
 
 from .config import MolExperimentConfig
 
-SUPPORTED_ARMS = ("BOLT", "ORPT-H1")
+LLM_ARMS = ("BOLT", "ORPT-H1")
+BASELINE_ARMS = ("STBO", "MTBO", "POGPE", "SGPE", "OptFormer")
+SUPPORTED_ARMS = LLM_ARMS + BASELINE_ARMS
+
+EVAL_OOM_MAX_ATTEMPTS = 20
+EVAL_OOM_RETRY_SLEEP_S = 60
 
 
-def arm_checkpoint_dir(cfg: MolExperimentConfig, arm: str, milestone: int) -> Path:
+def _release_gpu_cache() -> None:
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:  # noqa: BLE001 -- best effort only
+        pass
+
+
+def arm_checkpoint_dir(cfg: MolExperimentConfig, arm: str, milestone: int) -> Path | None:
+    """None for STBO (nothing pretrained). For POGPE/SGPE `milestone` is n_experts."""
+    from .baselines.gp_transfer import gp_expert_pool_dir, mtbo_checkpoint_dir
+    from .baselines.optformer import optformer_checkpoint_dir
+
     if arm == "BOLT":
         return cfg.milestone_checkpoint_dir(milestone)
     if arm == "ORPT-H1":
         return cfg.orpt_checkpoint_dir(milestone)
-    raise ValueError(
-        f"unsupported arm {arm!r} for mol heldout eval; supported: {SUPPORTED_ARMS}. "
-        "STBO/MTBO/POGPE/SGPE/OptFormer/LLAMBO have no mol port yet."
-    )
+    if arm == "MTBO":
+        return mtbo_checkpoint_dir(cfg, milestone)
+    if arm in ("POGPE", "SGPE"):
+        return gp_expert_pool_dir(cfg, milestone)
+    if arm == "OptFormer":
+        return optformer_checkpoint_dir(cfg, milestone)
+    if arm == "STBO":
+        return None
+    raise ValueError(f"unsupported arm {arm!r} for mol heldout eval; supported: {SUPPORTED_ARMS}. LLAMBO has no mol port.")
+
+
+def _require_arm_ready(cfg: MolExperimentConfig, arm: str, milestone: int) -> None:
+    ckpt = arm_checkpoint_dir(cfg, arm, milestone)
+    if ckpt is None:
+        return
+    marker = {
+        "MTBO": "surrogate_state_dict.pt",
+        "POGPE": "poe_manifest.json",
+        "SGPE": "poe_manifest.json",
+    }.get(arm, "model.safetensors.index.json")
+    if not (ckpt / marker).exists():
+        raise FileNotFoundError(f"{arm}-{milestone} not ready at {ckpt} (missing {marker})")
 
 
 def arm_eval_dir(cfg: MolExperimentConfig, arm: str, milestone: int) -> Path:
@@ -77,14 +120,87 @@ def parse_shard(shard: str) -> tuple[int, int]:
     return k, n
 
 
+def _shared_mutation_init(eval_cfg: MolExperimentConfig, cfg: MolExperimentConfig, task_idx: int, out_dir: Path):
+    """Baseline arms' common starting pool: built once per task (idempotent, file-locked, so
+    concurrent shards are safe) in heldout/shared_mutation_init, then copied into this arm's
+    dir so eval_pool_size/summary find task_XXXX_init.txt there like for the LLM arms."""
+    import shutil
+
+    from .steps import mol_build_mutation_init
+
+    shared_dir = cfg.heldout_dir() / "shared_mutation_init"
+    init_src, scores_src = mol_build_mutation_init(eval_cfg, task_idx, shared_dir)
+    init_path, scores_path = out_dir / init_src.name, out_dir / scores_src.name
+    for src, dst in ((init_src, init_path), (scores_src, scores_path)):
+        if not dst.exists():
+            shutil.copy(src, dst)
+    return init_path, scores_path
+
+
+def _run_baseline_task(cfg, eval_cfg, arm, milestone, task_idx, out_dir, run_id, optformer_model_provider):
+    import json
+
+    from .baselines.bo_runner import run_bo_with_surrogate
+    from .baselines.gp_transfer import (
+        build_sgpe_manifest, fit_sgpe_target_expert, gp_expert_manifest, mtbo_checkpoint_dir,
+    )
+    from .steps import mol_run_bo
+
+    init_path, scores_path = _shared_mutation_init(eval_cfg, cfg, task_idx, out_dir)
+    if arm == "STBO":
+        mol_run_bo(eval_cfg, task_idx, out_dir, run_id=run_id, init_path=init_path, scores_path=scores_path)
+    elif arm == "MTBO":
+        ckpt = mtbo_checkpoint_dir(cfg, milestone)
+        n_inducing = json.loads((ckpt / "surrogate_meta.json").read_text())["num_inducing_points"]
+        run_bo_with_surrogate(
+            eval_cfg, task_idx, out_dir, run_id, init_path, scores_path, surrogate_type="gp_dkl",
+            pretrained_surrogate_path=ckpt / "surrogate_state_dict.pt", pretrained_surrogate_num_inducing=n_inducing,
+        )
+    elif arm == "POGPE":
+        run_bo_with_surrogate(
+            eval_cfg, task_idx, out_dir, run_id, init_path, scores_path, surrogate_type="gp_poe",
+            poe_manifest_path=gp_expert_manifest(cfg, milestone),
+        )
+    elif arm == "SGPE":
+        expert_dir = out_dir / f"task_{task_idx:04d}_sgpe_expert"
+        expert_ckpt = expert_dir / "surrogate_state_dict.pt"
+        if not expert_ckpt.exists():
+            expert_ckpt = fit_sgpe_target_expert(eval_cfg, task_idx, expert_dir, init_path, scores_path)
+        manifest = build_sgpe_manifest(
+            gp_expert_manifest(cfg, milestone), expert_ckpt, out_dir / f"task_{task_idx:04d}_sgpe_manifest.json"
+        )
+        run_bo_with_surrogate(
+            eval_cfg, task_idx, out_dir, run_id, init_path, scores_path, surrogate_type="gp_poe",
+            poe_manifest_path=manifest,
+        )
+    elif arm == "OptFormer":
+        from .baselines.optformer import optformer_checkpoint_dir, run_optformer_bo
+
+        run_optformer_bo(
+            eval_cfg, task_idx, out_dir, run_id, milestone, optformer_checkpoint_dir(cfg, milestone),
+            init_path, scores_path, model_provider=optformer_model_provider,
+        )
+    else:
+        raise ValueError(f"not a baseline arm: {arm!r}")
+
+
 def run_heldout_eval(cfg: MolExperimentConfig, arm: str, milestone: int, shard: str = "0/1") -> None:
+    # Eval processes are plain CLI processes, not pool workers, so they do not get the pool
+    # initializers' thread cap. Uncapped, each one starts ~100-240 BLAS/OpenMP threads and
+    # several of them oversubscribe the host (see worker_env.py: the measured 4-15x). Must
+    # run before the heavy imports below.
+    from .worker_env import limit_cpu_threads
+
+    limit_cpu_threads()
+
     from mol_sampling import load_model_and_tokenizer
 
     from .steps import mol_run_bo, mol_sample_and_build_init
 
+    if arm not in SUPPORTED_ARMS:
+        arm_checkpoint_dir(cfg, arm, milestone)  # raises the unsupported-arm error
+    _require_arm_ready(cfg, arm, milestone)
     ckpt = arm_checkpoint_dir(cfg, arm, milestone)
-    if not (ckpt / "model.safetensors.index.json").exists():
-        raise FileNotFoundError(f"{arm}-{milestone} checkpoint not complete at {ckpt} (no model.safetensors.index.json)")
     eval_cfg = _eval_cfg(cfg)
     out_dir = arm_eval_dir(cfg, arm, milestone)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -96,17 +212,43 @@ def run_heldout_eval(cfg: MolExperimentConfig, arm: str, milestone: int, shard: 
           f"oracle_budget={eval_cfg.oracle_budget}, out_dir={out_dir}")
 
     loaded = None  # (model, tokenizer, device); loaded lazily, once, only if some task needs computing
+    needs_llm = arm in ("BOLT", "ORPT-H1", "OptFormer")
+
+    def llm_provider():
+        nonlocal loaded
+        if loaded is None:
+            loaded = load_model_and_tokenizer(ckpt)
+        return loaded
+
     try:
         for task_idx in tasks:
             if (out_dir / f"task_{task_idx:04d}.csv").exists():
                 print(f"[{run_id} task {task_idx}] trajectory already exists, skipping")
                 continue
-            if loaded is None:
-                loaded = load_model_and_tokenizer(ckpt)
-            init_path, scores_path = mol_sample_and_build_init(
-                eval_cfg, ckpt, task_idx, out_dir, preloaded_model=loaded,
-            )
-            mol_run_bo(eval_cfg, task_idx, out_dir, run_id=run_id, init_path=init_path, scores_path=scores_path)
+            for attempt in range(1, EVAL_OOM_MAX_ATTEMPTS + 1):
+                try:
+                    if arm in LLM_ARMS:
+                        init_path, scores_path = mol_sample_and_build_init(
+                            eval_cfg, ckpt, task_idx, out_dir, preloaded_model=llm_provider(),
+                        )
+                        _release_gpu_cache()  # LLM generation leaves tens of GB cached; BO below needs ~4 GB
+                        mol_run_bo(eval_cfg, task_idx, out_dir, run_id=run_id, init_path=init_path, scores_path=scores_path)
+                    else:
+                        _run_baseline_task(cfg, eval_cfg, arm, milestone, task_idx, out_dir, run_id,
+                                           llm_provider if needs_llm else None)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    # Many shard processes share each GPU, and LLM generation peaks (tens of GB each)
+                    # can coincide: a CUDA OOM here is transient contention, not a property of the
+                    # task. The task is idempotent (init files / CSV are written only on success,
+                    # seeds are fixed), so retrying cannot change its result. Bounded and printed;
+                    # any other error, or an OOM outlasting the budget, still fails the shard.
+                    if type(e).__name__ != "OutOfMemoryError" or attempt == EVAL_OOM_MAX_ATTEMPTS:
+                        raise
+                    print(f"[{run_id} task {task_idx}] WARNING: CUDA OOM on attempt {attempt}/{EVAL_OOM_MAX_ATTEMPTS} "
+                          f"(shared GPU), retrying in {EVAL_OOM_RETRY_SLEEP_S}s")
+                    _release_gpu_cache()
+                    time.sleep(EVAL_OOM_RETRY_SLEEP_S)
     finally:
         del loaded
 

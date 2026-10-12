@@ -102,6 +102,33 @@ class MolExperimentConfig:
     eval_init_size: int | None = None
     eval_oracle_budget: int | None = None
 
+    # Baseline arms (mol_experiment/baselines/*; STBO needs no fields). Values are
+    # peptide's own paper-mirrored defaults (peptide_experiment/config.py) except
+    # where noted. Trained from this run's trajectories_csv (use the BOLT run's
+    # config), checkpoints under checkpoints_dir (MTBO-<m>, GPExperts-<n>,
+    # OptFormer-<m>).
+    mtbo_top_n_per_task: int = 1000
+    mtbo_num_inducing_points: int = 1024
+    mtbo_lr: float = 0.01
+    mtbo_epochs: int = 20
+    gp_expert_top_n_per_task: int = 1024
+    gp_expert_num_inducing_points: int = 1024
+    gp_expert_lr: float = 0.01
+    gp_expert_epochs: int = 20
+    optformer_epochs: int = 1
+    optformer_num_score_bins: int = 100
+    optformer_temperature: float = 0.7
+    # No default on purpose: measured on real mol trajectories, one history line
+    # ("<SELFIES> -> <bin>") is ~124 tokens (p95 ~194), so peptide's
+    # context_length=100 would make every training example ~12k tokens (~20x a
+    # BOLT SFT example). Context length and windows/task are a compute/quality
+    # decision -- train_optformer raises until both are set explicitly.
+    optformer_context_length: int | None = None
+    optformer_windows_per_task: int | None = None
+    # Per-device batch must fit those long examples; the base SFT yaml (batch 4) is
+    # the peptide-mirrored default, NOT the bsz32/64 files the BOLT/ORPT stages use.
+    optformer_torchtune_config: str = "qwen_2_5_3B_lora.yaml"
+
     # ORPT (mirrors peptide's core knobs; ablation-only fields like
     # orpt_loss_type's dpo_ii_penalty/bpo variants and fa_orpt_* are deferred --
     # add them if/when a mol ablation actually needs them)

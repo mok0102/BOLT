@@ -184,3 +184,10 @@ orpt_torchtune_config: qwen_2_5_3B_lora_dpo_bsz16.yaml
 # (~212/224 cores idle) -- see mol_experiment/warm_task_pool.py's own
 # docstring for the task-level parallelism this stacks on top of.
 generation_workers: 4
+
+# Heldout evaluation (decided 2026-10-05): same protocol as training (init 1000, 5000
+# BO-phase oracle calls), identical to mol_main_bolt.yaml so every arm is compared on
+# the same footing. Used by `eval --arm ORPT-H1`; baselines are evaluated through
+# mol_main_bolt.yaml (their checkpoints live in that run's directory).
+eval_init_size: 1000
+eval_oracle_budget: 5000
