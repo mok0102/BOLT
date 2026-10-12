@@ -45,6 +45,27 @@ def run_one_step_pool(
     init_path.write_text("\n".join(pool_seqs) + "\n")
     scores_path.write_text("\n".join(f"{y:.8f}" for y in pool_ys) + "\n")
 
+    # Resume guard. mol_run_bo skips when its CSV already exists, so after a crash the
+    # re-run reuses every finished call's CSV -- correct only if this call's pool is the
+    # one that CSV was computed from. The (candidate, background) draw is seeded, but it
+    # depends on reference-model log-likelihoods that are not bit-reproducible across
+    # runs, so a rare different draw would otherwise silently reuse another pool's
+    # result. The CSV's head rows ARE its init pool: compare, and recompute on mismatch.
+    cached_csv = work_dir / f"task_{task_idx:04d}.csv"
+    if cached_csv.exists():
+        from mol_init_candidates import filter_vocab_safe
+
+        keep = filter_vocab_safe(pool_seqs)  # mol_run_bo drops vocab-unsafe init molecules
+        expected = [s for s, k in zip(pool_seqs, keep) if k]
+        try:
+            head = pd.read_csv(cached_csv, usecols=["train_x"], nrows=len(expected), keep_default_na=False)["train_x"].tolist()
+        except Exception:  # noqa: BLE001 -- unreadable/truncated cache == not reusable
+            head = None
+        if head != expected:
+            print(f"[one_step] WARNING {run_id}: cached {cached_csv} was not computed from this pool "
+                  "(or is unreadable); discarding it and recomputing")
+            cached_csv.unlink()
+
     run_cfg = dataclasses.replace(cfg, oracle_budget=cfg.bsz, init_size=len(pool_seqs))
     csv_path = mol_run_bo(
         run_cfg, task_idx, work_dir, run_id=run_id, init_path=init_path, scores_path=scores_path,
