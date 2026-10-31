@@ -1,0 +1,19 @@
+# Generated experiment data and trained models.
+runs/
+output/
+outputs/
+checkpoints/
+tensorboard/
+wandb/
+saved_imgs/
+*.ckpt
+*.pt
+*.pth
+*.safetensors
+*.bin
+
+# Local credentials and caches.
+.env*
+.cache/
+__pycache__/
+*.pyc

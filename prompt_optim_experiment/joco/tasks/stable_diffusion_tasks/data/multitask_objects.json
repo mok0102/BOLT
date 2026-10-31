@@ -1,0 +1,510 @@
+{
+  "description": "Single-object Stable Diffusion prompt optimization tasks scored with ImageNet-1K ResNet18 classes.",
+  "prompt_format": {
+    "optimized_token_count": 4,
+    "fixed_text": "",
+    "clip_sequence": "BOS, optimized token 1, optimized token 2, optimized token 3, optimized token 4, EOS/padding"
+  },
+  "tasks": [
+    {
+      "task_id": "golden_retriever",
+      "imagenet_class": "golden retriever",
+      "imagenet_class_index": 207
+    },
+    {
+      "task_id": "tabby_cat",
+      "imagenet_class": "tabby",
+      "imagenet_class_index": 281
+    },
+    {
+      "task_id": "giant_panda",
+      "imagenet_class": "giant panda",
+      "imagenet_class_index": 388
+    },
+    {
+      "task_id": "zebra",
+      "imagenet_class": "zebra",
+      "imagenet_class_index": 340
+    },
+    {
+      "task_id": "african_elephant",
+      "imagenet_class": "African elephant",
+      "imagenet_class_index": 386
+    },
+    {
+      "task_id": "airliner",
+      "imagenet_class": "airliner",
+      "imagenet_class_index": 404
+    },
+    {
+      "task_id": "sportscar",
+      "imagenet_class": "sportscar",
+      "imagenet_class_index": 817
+    },
+    {
+      "task_id": "school_bus",
+      "imagenet_class": "school bus",
+      "imagenet_class_index": 779
+    },
+    {
+      "task_id": "fire_engine",
+      "imagenet_class": "fire engine",
+      "imagenet_class_index": 555
+    },
+    {
+      "task_id": "speedboat",
+      "imagenet_class": "speedboat",
+      "imagenet_class_index": 814
+    },
+    {
+      "task_id": "banana",
+      "imagenet_class": "banana",
+      "imagenet_class_index": 954
+    },
+    {
+      "task_id": "pineapple",
+      "imagenet_class": "pineapple",
+      "imagenet_class_index": 953
+    },
+    {
+      "task_id": "strawberry",
+      "imagenet_class": "strawberry",
+      "imagenet_class_index": 949
+    },
+    {
+      "task_id": "pizza",
+      "imagenet_class": "pizza",
+      "imagenet_class_index": 963
+    },
+    {
+      "task_id": "daisy",
+      "imagenet_class": "daisy",
+      "imagenet_class_index": 985
+    },
+    {
+      "task_id": "teddy",
+      "imagenet_class": "teddy",
+      "imagenet_class_index": 850
+    },
+    {
+      "task_id": "acoustic_guitar",
+      "imagenet_class": "acoustic guitar",
+      "imagenet_class_index": 402
+    },
+    {
+      "task_id": "violin",
+      "imagenet_class": "violin",
+      "imagenet_class_index": 889
+    },
+    {
+      "task_id": "coffee_mug",
+      "imagenet_class": "coffee mug",
+      "imagenet_class_index": 504
+    },
+    {
+      "task_id": "soccer_ball",
+      "imagenet_class": "soccer ball",
+      "imagenet_class_index": 805
+    },
+    {
+      "task_id": "labrador_retriever",
+      "imagenet_class": "Labrador retriever",
+      "imagenet_class_index": 208
+    },
+    {
+      "task_id": "german_shepherd",
+      "imagenet_class": "German shepherd",
+      "imagenet_class_index": 235
+    },
+    {
+      "task_id": "french_bulldog",
+      "imagenet_class": "French bulldog",
+      "imagenet_class_index": 245
+    },
+    {
+      "task_id": "siberian_husky",
+      "imagenet_class": "Siberian husky",
+      "imagenet_class_index": 250
+    },
+    {
+      "task_id": "pug",
+      "imagenet_class": "pug",
+      "imagenet_class_index": 254
+    },
+    {
+      "task_id": "persian_cat",
+      "imagenet_class": "Persian cat",
+      "imagenet_class_index": 283
+    },
+    {
+      "task_id": "siamese_cat",
+      "imagenet_class": "Siamese cat",
+      "imagenet_class_index": 284
+    },
+    {
+      "task_id": "lion",
+      "imagenet_class": "lion",
+      "imagenet_class_index": 291
+    },
+    {
+      "task_id": "tiger",
+      "imagenet_class": "tiger",
+      "imagenet_class_index": 292
+    },
+    {
+      "task_id": "cheetah",
+      "imagenet_class": "cheetah",
+      "imagenet_class_index": 293
+    },
+    {
+      "task_id": "brown_bear",
+      "imagenet_class": "brown bear",
+      "imagenet_class_index": 294
+    },
+    {
+      "task_id": "ice_bear",
+      "imagenet_class": "ice bear",
+      "imagenet_class_index": 296
+    },
+    {
+      "task_id": "meerkat",
+      "imagenet_class": "meerkat",
+      "imagenet_class_index": 299
+    },
+    {
+      "task_id": "flamingo",
+      "imagenet_class": "flamingo",
+      "imagenet_class_index": 130
+    },
+    {
+      "task_id": "king_penguin",
+      "imagenet_class": "king penguin",
+      "imagenet_class_index": 145
+    },
+    {
+      "task_id": "pelican",
+      "imagenet_class": "pelican",
+      "imagenet_class_index": 144
+    },
+    {
+      "task_id": "goldfish",
+      "imagenet_class": "goldfish",
+      "imagenet_class_index": 1
+    },
+    {
+      "task_id": "great_white_shark",
+      "imagenet_class": "great white shark",
+      "imagenet_class_index": 2
+    },
+    {
+      "task_id": "monarch",
+      "imagenet_class": "monarch",
+      "imagenet_class_index": 323
+    },
+    {
+      "task_id": "ladybug",
+      "imagenet_class": "ladybug",
+      "imagenet_class_index": 301
+    },
+    {
+      "task_id": "bee",
+      "imagenet_class": "bee",
+      "imagenet_class_index": 309
+    },
+    {
+      "task_id": "orange",
+      "imagenet_class": "orange",
+      "imagenet_class_index": 950
+    },
+    {
+      "task_id": "lemon",
+      "imagenet_class": "lemon",
+      "imagenet_class_index": 951
+    },
+    {
+      "task_id": "fig",
+      "imagenet_class": "fig",
+      "imagenet_class_index": 952
+    },
+    {
+      "task_id": "pomegranate",
+      "imagenet_class": "pomegranate",
+      "imagenet_class_index": 957
+    },
+    {
+      "task_id": "granny_smith",
+      "imagenet_class": "Granny Smith",
+      "imagenet_class_index": 948
+    },
+    {
+      "task_id": "cucumber",
+      "imagenet_class": "cucumber",
+      "imagenet_class_index": 943
+    },
+    {
+      "task_id": "bell_pepper",
+      "imagenet_class": "bell pepper",
+      "imagenet_class_index": 945
+    },
+    {
+      "task_id": "mushroom",
+      "imagenet_class": "mushroom",
+      "imagenet_class_index": 947
+    },
+    {
+      "task_id": "artichoke",
+      "imagenet_class": "artichoke",
+      "imagenet_class_index": 944
+    },
+    {
+      "task_id": "corn",
+      "imagenet_class": "corn",
+      "imagenet_class_index": 987
+    },
+    {
+      "task_id": "burrito",
+      "imagenet_class": "burrito",
+      "imagenet_class_index": 965
+    },
+    {
+      "task_id": "carbonara",
+      "imagenet_class": "carbonara",
+      "imagenet_class_index": 959
+    },
+    {
+      "task_id": "espresso",
+      "imagenet_class": "espresso",
+      "imagenet_class_index": 967
+    },
+    {
+      "task_id": "potpie",
+      "imagenet_class": "potpie",
+      "imagenet_class_index": 964
+    },
+    {
+      "task_id": "acorn_squash",
+      "imagenet_class": "acorn squash",
+      "imagenet_class_index": 941
+    },
+    {
+      "task_id": "jackfruit",
+      "imagenet_class": "jackfruit",
+      "imagenet_class_index": 955
+    },
+    {
+      "task_id": "bicycle_built_for_two",
+      "imagenet_class": "bicycle-built-for-two",
+      "imagenet_class_index": 444
+    },
+    {
+      "task_id": "bullet_train",
+      "imagenet_class": "bullet train",
+      "imagenet_class_index": 466
+    },
+    {
+      "task_id": "cab",
+      "imagenet_class": "cab",
+      "imagenet_class_index": 468
+    },
+    {
+      "task_id": "canoe",
+      "imagenet_class": "canoe",
+      "imagenet_class_index": 472
+    },
+    {
+      "task_id": "catamaran",
+      "imagenet_class": "catamaran",
+      "imagenet_class_index": 484
+    },
+    {
+      "task_id": "convertible",
+      "imagenet_class": "convertible",
+      "imagenet_class_index": 511
+    },
+    {
+      "task_id": "container_ship",
+      "imagenet_class": "container ship",
+      "imagenet_class_index": 510
+    },
+    {
+      "task_id": "forklift",
+      "imagenet_class": "forklift",
+      "imagenet_class_index": 561
+    },
+    {
+      "task_id": "garbage_truck",
+      "imagenet_class": "garbage truck",
+      "imagenet_class_index": 569
+    },
+    {
+      "task_id": "go_kart",
+      "imagenet_class": "go-kart",
+      "imagenet_class_index": 573
+    },
+    {
+      "task_id": "jeep",
+      "imagenet_class": "jeep",
+      "imagenet_class_index": 609
+    },
+    {
+      "task_id": "limousine",
+      "imagenet_class": "limousine",
+      "imagenet_class_index": 627
+    },
+    {
+      "task_id": "minivan",
+      "imagenet_class": "minivan",
+      "imagenet_class_index": 656
+    },
+    {
+      "task_id": "motor_scooter",
+      "imagenet_class": "motor scooter",
+      "imagenet_class_index": 670
+    },
+    {
+      "task_id": "mountain_bike",
+      "imagenet_class": "mountain bike",
+      "imagenet_class_index": 671
+    },
+    {
+      "task_id": "pickup",
+      "imagenet_class": "pickup",
+      "imagenet_class_index": 717
+    },
+    {
+      "task_id": "snowmobile",
+      "imagenet_class": "snowmobile",
+      "imagenet_class_index": 802
+    },
+    {
+      "task_id": "space_shuttle",
+      "imagenet_class": "space shuttle",
+      "imagenet_class_index": 812
+    },
+    {
+      "task_id": "submarine",
+      "imagenet_class": "submarine",
+      "imagenet_class_index": 833
+    },
+    {
+      "task_id": "tractor",
+      "imagenet_class": "tractor",
+      "imagenet_class_index": 866
+    },
+    {
+      "task_id": "warplane",
+      "imagenet_class": "warplane",
+      "imagenet_class_index": 895
+    },
+    {
+      "task_id": "accordion",
+      "imagenet_class": "accordion",
+      "imagenet_class_index": 401
+    },
+    {
+      "task_id": "banjo",
+      "imagenet_class": "banjo",
+      "imagenet_class_index": 420
+    },
+    {
+      "task_id": "cello",
+      "imagenet_class": "cello",
+      "imagenet_class_index": 486
+    },
+    {
+      "task_id": "drum",
+      "imagenet_class": "drum",
+      "imagenet_class_index": 541
+    },
+    {
+      "task_id": "electric_guitar",
+      "imagenet_class": "electric guitar",
+      "imagenet_class_index": 546
+    },
+    {
+      "task_id": "flute",
+      "imagenet_class": "flute",
+      "imagenet_class_index": 558
+    },
+    {
+      "task_id": "grand_piano",
+      "imagenet_class": "grand piano",
+      "imagenet_class_index": 579
+    },
+    {
+      "task_id": "harmonica",
+      "imagenet_class": "harmonica",
+      "imagenet_class_index": 593
+    },
+    {
+      "task_id": "harp",
+      "imagenet_class": "harp",
+      "imagenet_class_index": 594
+    },
+    {
+      "task_id": "sax",
+      "imagenet_class": "sax",
+      "imagenet_class_index": 776
+    },
+    {
+      "task_id": "barbell",
+      "imagenet_class": "barbell",
+      "imagenet_class_index": 422
+    },
+    {
+      "task_id": "basketball",
+      "imagenet_class": "basketball",
+      "imagenet_class_index": 430
+    },
+    {
+      "task_id": "golf_ball",
+      "imagenet_class": "golf ball",
+      "imagenet_class_index": 574
+    },
+    {
+      "task_id": "tennis_ball",
+      "imagenet_class": "tennis ball",
+      "imagenet_class_index": 852
+    },
+    {
+      "task_id": "volleyball",
+      "imagenet_class": "volleyball",
+      "imagenet_class_index": 890
+    },
+    {
+      "task_id": "backpack",
+      "imagenet_class": "backpack",
+      "imagenet_class_index": 414
+    },
+    {
+      "task_id": "balloon",
+      "imagenet_class": "balloon",
+      "imagenet_class_index": 417
+    },
+    {
+      "task_id": "binoculars",
+      "imagenet_class": "binoculars",
+      "imagenet_class_index": 447
+    },
+    {
+      "task_id": "bookcase",
+      "imagenet_class": "bookcase",
+      "imagenet_class_index": 453
+    },
+    {
+      "task_id": "candle",
+      "imagenet_class": "candle",
+      "imagenet_class_index": 470
+    },
+    {
+      "task_id": "computer_keyboard",
+      "imagenet_class": "computer keyboard",
+      "imagenet_class_index": 508
+    },
+    {
+      "task_id": "desktop_computer",
+      "imagenet_class": "desktop computer",
+      "imagenet_class_index": 527
+    }
+  ]
+}

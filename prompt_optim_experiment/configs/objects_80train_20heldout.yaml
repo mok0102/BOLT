@@ -1,0 +1,30 @@
+experiment_id: diffusion_prompts_80train_20heldout_vanilla_discrete_1000_b10_noise0_v7
+num_train_tasks: 80
+num_heldout_tasks: 20
+split_seed: 42
+milestones: [20, 40, 60, 80]
+
+# 100 initial prompts, followed by 90 batches of ten discrete BO candidates.
+init_size: 100
+oracle_budget: 900
+bo_batch_size: 10
+bo_seed: 42
+diffusion_noise_seed: 0
+bo_optimizer: vanilla
+bo_candidate_pool_size: 1000
+dkl_hidden_dims: [1536, 1536]
+dkl_learning_rate: 0.01
+dkl_init_epochs: 30
+dkl_update_epochs: 1
+dkl_lookback: 20
+fixed_diffusion_noise: true
+
+proposal_source: llm
+sft_top_n_per_task: 10
+sft_epochs: 1
+sampling_temperature: 0.8
+sampling_attempts: 6
+torchtune_config: qwen_2_5_3B_lora.yaml
+torchtune_recipe: lora_finetune_distributed
+base_checkpoint_dir: fine-tuning/query_plans/ckpt/Qwen2.5-3B-Instruct
+cuda_visible_devices: "0"

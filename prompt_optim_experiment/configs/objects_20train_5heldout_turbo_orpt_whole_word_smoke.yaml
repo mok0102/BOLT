@@ -1,0 +1,50 @@
+experiment_id: diffusion_prompts_20train_5heldout_turbo_whole_word_smoke_v1
+num_train_tasks: 20
+num_heldout_tasks: 5
+split_seed: 42
+milestones: [10, 15, 20]
+
+init_size: 100
+oracle_budget: 900
+bo_batch_size: 10
+bo_seed: 0
+diffusion_noise_seed: 0
+bo_optimizer: turbo
+whole_word_tokens: true
+llm_output_format: token_list
+bo_candidate_pool_size: 1000
+dkl_hidden_dims: [1536, 1536]
+dkl_learning_rate: 0.01
+dkl_init_epochs: 30
+dkl_update_epochs: 1
+dkl_lookback: 20
+fixed_diffusion_noise: true
+
+proposal_source: llm
+sft_top_n_per_task: 10
+sft_epochs: 1
+sampling_temperature: 0.8
+sampling_attempts: 6
+torchtune_config: qwen_2_5_3B_lora.yaml
+torchtune_recipe: lora_finetune_distributed
+base_checkpoint_dir: fine-tuning/query_plans/ckpt/Qwen2.5-3B-Instruct
+cuda_visible_devices: "0"
+
+build_orpt: true
+orpt_epochs: 1
+orpt_beta: 0.1
+orpt_lr: 1.0e-5
+orpt_torchtune_config: qwen_2_5_3B_lora_dpo.yaml
+orpt_torchtune_recipe: lora_dpo_distributed
+
+mi_max_candidates_per_task: 12
+mi_candidate_sampling: top_and_random
+mi_top_pool_fraction: 0.05
+mi_top_candidates_fraction: 0.5
+mi_num_backgrounds: 8
+mi_target_pairs_per_task: 5
+mi_bo_steps: 1
+mi_tau_q: 1.0
+mi_z_min: 1.0
+mi_delta: 0.0
+mi_seed: 42
