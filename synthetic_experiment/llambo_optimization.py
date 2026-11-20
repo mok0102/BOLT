@@ -9,9 +9,11 @@ from pathlib import Path
 import numpy as np
 
 from .branin import BraninTask
+from .quadratic import QuadraticTask
+from .ackley import Ackley53Task
 from .config import ExperimentConfig
-from .prompts import format_task_t, parse_point, point_text
-from .steps import _load_hf_model, _uniform_points, write_trajectory
+from .prompts import parse_point, point_text, task_context
+from .steps import _load_hf_model, _uniform_points, baseline_initial_points, write_trajectory
 
 _NUMBER = re.compile(r'(?<![\d.])-?\d+(?:\.\d+)?')
 
@@ -24,11 +26,11 @@ def _ei(mu: float, sigma: float, best: float, xi: float) -> float:
     return margin * 0.5 * (1 + math.erf(z / math.sqrt(2))) + sigma * math.exp(-0.5 * z*z) / math.sqrt(2 * math.pi)
 
 
-def _history(x: np.ndarray, y: np.ndarray, limit: int) -> tuple[str, float]:
+def _history(x: np.ndarray, y: np.ndarray, limit: int, objective: str = "branin") -> tuple[str, float]:
     recent_x, recent_y = x[-limit:], y[-limit:]
     lo, hi = float(recent_y.min()), float(recent_y.max())
     normalized = np.full(len(recent_y), 50.0) if hi - lo < 1e-9 else 100 * (recent_y - lo) / (hi - lo)
-    text = '\n'.join(f'{point_text(point)} -> {int(round(score))}' for point, score in zip(recent_x, normalized))
+    text = '\n'.join(f'{point_text(point, objective)} -> {int(round(score))}' for point, score in zip(recent_x, normalized))
     return text, float(normalized.max()) / 100
 
 
@@ -53,13 +55,15 @@ def run_llambo_bo(cfg: ExperimentConfig, task_t: float, destination: Path, *, se
     import torch
     rng = np.random.default_rng(seed)
     torch.manual_seed(seed)
-    x = _uniform_points(rng, cfg.init_size)
-    task = BraninTask(task_t)
+    x = baseline_initial_points(cfg, rng)
+    task = (Ackley53Task(task_t) if cfg.objective == "ackley53" else
+            QuadraticTask(task_t) if cfg.objective == "quadratic" else BraninTask(task_t))
     y = np.asarray(task(x), dtype=float)
     partial = destination.with_suffix('.partial.csv')
     write_trajectory(partial, task_t, x, y)
     input_tokens = 0
     rounds = 0
+    fallback_count = 0
     reason = 'oracle_budget_reached'
     while len(x) - cfg.init_size < cfg.oracle_budget:
         if input_tokens >= cfg.llambo_max_input_tokens:
@@ -69,29 +73,48 @@ def run_llambo_bo(cfg: ExperimentConfig, task_t: float, destination: Path, *, se
             reason = 'max_rounds_reached'
             break
         rounds += 1
-        history, best = _history(x, y, cfg.llambo_context_length)
-        user = f'task_t={format_task_t(task_t)}\nPrevious points and normalized scores (0-100):\n{history}'
+        history, best = _history(x, y, cfg.llambo_context_length, cfg.objective)
+        context = task_context(task_t, cfg.objective).split('\n')[0]
+        user = f'{context}\nPrevious points and normalized scores (0-100):\n{history}'
         candidates = []
         counts = ((None, (cfg.llambo_candidates + 1)//2),
                   (min(100, round(100 + 100*cfg.llambo_alpha)), cfg.llambo_candidates//2))
         for target, count in counts:
             if count == 0:
                 continue
-            instruction = ('Propose a new Branin point expected to beat the best shown.' if target is None else
-                           f'Propose a new Branin point expected to achieve normalized score {target}.')
-            system = ('You optimize a two-dimensional Branin function. x1 must be in [-5,10], '
-                      'x2 in [0,15]. ' + instruction + ' Return only [x1, x2].')
-            texts, cost = _generate(model, tokenizer, device, system, user, count, 32)
+            name = 'Ackley-53' if cfg.objective == 'ackley53' else 'quadratic' if cfg.objective == 'quadratic' else 'Branin'
+            instruction = (f'Propose a new {name} point expected to beat the best shown.' if target is None else
+                           f'Propose a new {name} point expected to achieve normalized score {target}.')
+            if cfg.objective == 'ackley53':
+                system = ('You optimize a 53-dimensional Ackley task with 50 binary coordinates '
+                          'and 3 continuous coordinates in [-1,1]. ' + instruction +
+                          ' Return only one JSON array of 50 integers (0 or 1) followed by 3 real numbers.')
+            elif cfg.objective == 'quadratic':
+                system = ('You optimize a three-dimensional quadratic function whose coefficients depend on task_t. '
+                          'Each coordinate must be in [-10,10]. ' + instruction + ' Return only [x1, x2, x3].')
+            else:
+                system = ('You optimize a two-dimensional Branin function. x1 must be in [-5,10], '
+                          'x2 in [0,15]. ' + instruction + ' Return only [x1, x2].')
+            texts, cost = _generate(model, tokenizer, device, system, user, count,
+                                    192 if cfg.objective == 'ackley53' else
+                                    48 if cfg.objective == 'quadratic' else 32)
             input_tokens += cost
-            candidates.extend(point for text in texts if (point := parse_point(text)) is not None)
+            candidates.extend(point for text in texts if (point := parse_point(text, cfg.objective)) is not None)
         if not candidates:
+            if cfg.objective != 'ackley53':
+                continue
+            point = _uniform_points(rng, 1, cfg.objective)[0]
+            fallback_count += 1
+            x = np.vstack([x, point])
+            y = np.append(y, task(point))
+            write_trajectory(partial, task_t, x, y)
             continue
         ranked = []
         for point in candidates:
-            system = ('Predict the normalized Branin score (0-100) for the candidate from the '
+            system = (f'Predict the normalized {"Ackley-53" if cfg.objective == "ackley53" else "quadratic" if cfg.objective == "quadratic" else "Branin"} score (0-100) for the candidate from the '
                       'observed points. Return only one number between 0 and 100.')
             texts, cost = _generate(model, tokenizer, device, system,
-                                    f'{user}\nCandidate: {point_text(point)}\nPredicted score:',
+                                    f'{user}\nCandidate: {point_text(point, cfg.objective)}\nPredicted score:',
                                     cfg.llambo_mc_samples, 8)
             input_tokens += cost
             predictions = []
@@ -103,13 +126,18 @@ def run_llambo_bo(cfg: ExperimentConfig, task_t: float, destination: Path, *, se
                 ranked.append((_ei(float(np.mean(predictions)), float(np.std(predictions)), best,
                                    cfg.llambo_alpha), point))
         if not ranked:
-            continue
-        point = max(ranked, key=lambda pair: pair[0])[1]
+            if cfg.objective != 'ackley53':
+                continue
+            point = _uniform_points(rng, 1, cfg.objective)[0]
+            fallback_count += 1
+        else:
+            point = max(ranked, key=lambda pair: pair[0])[1]
         x = np.vstack([x, point])
         y = np.append(y, task(point))
         write_trajectory(partial, task_t, x, y)
     result = write_trajectory(destination, task_t, x, y)
     partial.unlink(missing_ok=True)
     destination.with_suffix('.meta.json').write_text(json.dumps({'oracle_calls': len(x) - cfg.init_size,
-        'input_tokens': input_tokens, 'terminated_reason': reason}, indent=2))
+        'input_tokens': input_tokens, 'fallback_count': fallback_count,
+        'terminated_reason': reason}, indent=2))
     return result

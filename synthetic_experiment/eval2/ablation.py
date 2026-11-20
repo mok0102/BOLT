@@ -22,8 +22,18 @@ def generate(cfg, milestone: int, run_dirs: dict[str, Path], out_dir: Path) -> P
     out_dir.mkdir(parents=True, exist_ok=True)
     frame = pd.DataFrame(rows)
     frame.to_csv(out_dir / 'ablation_synthetic.csv', index=False)
-    tex = frame[['arm', 'initialization_best_score', 'final_bo_best_score']].to_latex(
-        index=False, header=['Method', 'Initialization $\\uparrow$', 'Final BO $\\uparrow$'], float_format='%.2f')
+    display = pd.DataFrame({
+        'Method': frame['arm'],
+        'Initialization $\\uparrow$': [
+            f'{mean:.2f} $\\pm$ {std:.2f}' for mean, std in zip(
+                frame['initialization_best_score'], frame['initialization_best_score_std'])
+        ],
+        'Final BO $\\uparrow$': [
+            f'{mean:.2f} $\\pm$ {std:.2f}' for mean, std in zip(
+                frame['final_bo_best_score'], frame['final_bo_best_score_std'])
+        ],
+    })
+    tex = display.to_latex(index=False, escape=False)
     path = out_dir / 'ablation_synthetic.tex'
     path.write_text(tex)
     return path

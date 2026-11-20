@@ -20,6 +20,7 @@ def _evaluate_one(cfg, task_t, background, candidate, root, seed):
     pool = [*background, candidate]
     mi_pool_size = cfg.mi_bo_candidate_pool_size or cfg.bo_candidate_pool_size
     context = {
+        "objective": cfg.objective,
         "task_t": task_t,
         "pool": [c.seq for c in pool],
         "seed": seed,

@@ -35,7 +35,7 @@ def generate(cfg, run_dirs: dict[str, Path], out_dir: Path, final: bool) -> Path
     # Separate widely spaced score bands so every method remains legible.
     upper = [y for _, _, ys in series for y in ys if y > -4.9]
     lower = [y for _, _, ys in series for y in ys if y <= -4.9]
-    if upper and lower:
+    if cfg.objective == 'branin' and upper and lower:
         fig, (top, bottom) = plt.subplots(
             2, 1, sharex=True, figsize=(style.FIGSIZE[0], 3.45),
             gridspec_kw={'height_ratios': [2.2, 1], 'hspace': 0.08},
@@ -63,7 +63,8 @@ def generate(cfg, run_dirs: dict[str, Path], out_dir: Path, final: bool) -> Path
     for ax in axes:
         style.style_axis(ax)
     axes[-1].set_xlabel('Completed training tasks')
-    fig.supylabel(('Final BO' if final else 'Initialization') + ' best Branin score (higher is better)', fontsize=9)
+    fig.supylabel(('Final BO' if final else 'Initialization') +
+                 f' best {cfg.objective.capitalize()} score (higher is better)', fontsize=9)
     axes[-1].set_xticks(cfg.milestones)
     style.place_legend(top)
     return style.savefig(fig, out_dir, f"scaling_synthetic_{'finalbo' if final else 'init'}")

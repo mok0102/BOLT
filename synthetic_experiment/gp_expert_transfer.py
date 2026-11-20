@@ -8,8 +8,10 @@ import numpy as np
 import pandas as pd
 
 from .branin import BraninTask
+from .quadratic import QuadraticTask
+from .ackley import Ackley53Task
 from .config import ExperimentConfig
-from .steps import _scaled, _uniform_points, write_trajectory
+from .steps import _scaled, _uniform_points, baseline_initial_points, write_trajectory
 from .task_splits import task_name
 
 
@@ -21,7 +23,8 @@ def train_gp_expert_pool(cfg: ExperimentConfig, milestone: int) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     entries = []
     for index in range(milestone):
-        source = cfg.trajectories_dir / f"{task_name(index)}.csv"
+        source_root = cfg.baseline_source_run_dir or cfg.run_dir
+        source = source_root / "trajectories" / f"{task_name(index)}.csv"
         if not source.exists():
             raise FileNotFoundError(source)
         frame = pd.read_csv(source).nlargest(cfg.gp_expert_top_n_per_task, "train_y")
@@ -46,7 +49,7 @@ def train_gp_expert_pool(cfg: ExperimentConfig, milestone: int) -> Path:
 
 class _Expert:
     def __init__(self, path: Path | None, lengthscale: float, *, x: np.ndarray | None = None,
-                 y: np.ndarray | None = None):
+                 y: np.ndarray | None = None, objective: str = "branin"):
         if path is not None:
             with np.load(path) as data:
                 x = data['x']
@@ -55,7 +58,8 @@ class _Expert:
                     raise ValueError(f"{path}: lengthscale changed; retrain experts")
         if x is None or y is None or len(x) < 2:
             raise ValueError("an expert needs at least two observations")
-        self.x = _scaled(x)
+        self.x = _scaled(x, objective)
+        self.objective = objective
         self.center = float(y.mean())
         self.scale = max(float(y.std()), 1.0)
         kernel = np.exp(-0.5 * np.sum((self.x[:, None] - self.x[None, :]) ** 2, axis=-1) / lengthscale**2)
@@ -64,7 +68,7 @@ class _Expert:
         self.lengthscale = lengthscale
 
     def predict(self, candidates: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        sc = _scaled(candidates)
+        sc = _scaled(candidates, self.objective)
         cross = np.exp(-0.5 * np.sum((self.x[:, None] - sc[None, :]) ** 2, axis=-1) / self.lengthscale**2)
         solved = np.linalg.solve(self.chol, cross)
         mean = self.center + self.scale * (cross.T @ self.alpha)
@@ -82,18 +86,19 @@ def run_pogpe_bo(cfg: ExperimentConfig, task_t: float, destination: Path, *, see
     manifest = json.loads(manifest_path.read_text())
     if manifest['milestone'] != milestone or manifest['top_n'] != cfg.gp_expert_top_n_per_task or manifest['lengthscale'] != cfg.bo_lengthscale:
         raise ValueError(f"{manifest_path}: configuration differs from trained experts")
-    experts = [_Expert(Path(path), cfg.bo_lengthscale) for path in manifest['experts']]
+    experts = [_Expert(Path(path), cfg.bo_lengthscale, objective=cfg.objective) for path in manifest['experts']]
     if len(experts) != milestone:
         raise ValueError(f"{manifest_path}: expected {milestone} experts, got {len(experts)}")
     rng = np.random.default_rng(seed)
-    x = _uniform_points(rng, cfg.init_size)
-    task = BraninTask(task_t)
+    x = baseline_initial_points(cfg, rng)
+    task = (Ackley53Task(task_t) if cfg.objective == "ackley53" else
+            QuadraticTask(task_t) if cfg.objective == "quadratic" else BraninTask(task_t))
     y = np.asarray(task(x), dtype=float)
-    target_expert = _Expert(None, cfg.bo_lengthscale, x=x, y=y) if sgpe else None
+    target_expert = _Expert(None, cfg.bo_lengthscale, x=x, y=y, objective=cfg.objective) if sgpe else None
     partial = destination.with_suffix('.partial.csv')
     write_trajectory(partial, task_t, x, y)
     for _ in range(cfg.oracle_budget):
-        candidates = _uniform_points(rng, cfg.bo_candidate_pool_size)
+        candidates = _uniform_points(rng, cfg.bo_candidate_pool_size, cfg.objective)
         predictions = [expert.predict(candidates) for expert in experts]
         if sgpe:
             # Match peptide SGPE: freeze the target expert fitted to the init pool.
@@ -107,7 +112,7 @@ def run_pogpe_bo(cfg: ExperimentConfig, task_t: float, destination: Path, *, see
         combined_mean = combined_var * sum(mean * weight for (mean, _), weight in zip(predictions, precision))
         acquisition = combined_mean + cfg.bo_ucb_beta * np.sqrt(combined_var)
         # Avoid proposing a point already evaluated on this heldout task.
-        distance = np.linalg.norm(_scaled(candidates)[:, None] - _scaled(x)[None, :], axis=-1)
+        distance = np.linalg.norm(_scaled(candidates, cfg.objective)[:, None] - _scaled(x, cfg.objective)[None, :], axis=-1)
         acquisition[np.min(distance, axis=1) < 1e-6] = -np.inf
         point = candidates[int(np.argmax(acquisition))]
         x = np.vstack([x, point])

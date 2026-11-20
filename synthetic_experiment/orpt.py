@@ -8,12 +8,14 @@ import time
 from pathlib import Path
 
 import yaml
+import numpy as np
 
+from .branin import BraninTask
 from .config import ExperimentConfig
 from .mi_orpt.candidate_bank import build_eligible_bank
 from .mi_orpt.likelihood import score_sequences
-from .mi_orpt.pair_construction import construct_pairs_for_task
-from .prompts import messages
+from .mi_orpt.pair_construction import background_bank_for_task, construct_pairs_for_task
+from .prompts import messages, parse_point, point_text
 from .steps import FINE_TUNING_DIR, _run, cleanup_intermediate_epochs
 from .task_splits import task_name
 
@@ -32,6 +34,20 @@ def build_orpt_pairs(cfg: ExperimentConfig, milestone: int) -> Path:
     if target.exists() and target.stat().st_size:
         print(f"[ORPT pairs m={milestone}] cached: {target}", flush=True)
         return target
+    if cfg.orpt_pair_strategy == "cross_sft_modes":
+        records = build_cross_sft_mode_pairs(cfg, milestone)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.with_suffix(".diagnostics.json").write_text(json.dumps(records, indent=2))
+        rows = []
+        for record in records:
+            prefix = messages(record["task_t"], objective=cfg.objective)
+            rows.append({
+                "chosen": prefix + [{"role": "assistant", "content": record["chosen_sequence"]}],
+                "rejected": prefix + [{"role": "assistant", "content": record["rejected_sequence"]}],
+            })
+        target.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        print(f"[ORPT cross-mode pairs m={milestone}] pairs={len(records)} output={target}", flush=True)
+        return target
     records = []
     task_values = cfg.train_task_values[:milestone]
     total_tasks = len(task_values)
@@ -46,7 +62,7 @@ def build_orpt_pairs(cfg: ExperimentConfig, milestone: int) -> Path:
         position = index + 1
         name = task_name(index)
         task_started = time.perf_counter()
-        bank = build_eligible_bank(cfg.trajectories_dir / f"{name}.csv")
+        bank = build_eligible_bank(cfg.trajectories_dir / f"{name}.csv", cfg.objective)
         print(
             f"[ORPT pairs m={milestone}] task {position}/{total_tasks} "
             f"{name} t={task_t:.3f} bank={len(bank)}: scoring likelihoods",
@@ -61,8 +77,9 @@ def build_orpt_pairs(cfg: ExperimentConfig, milestone: int) -> Path:
             )
             continue
         scoring_started = time.perf_counter()
+        background_bank = background_bank_for_task(cfg, bank)
         likelihoods = score_sequences(
-            cfg, cfg.milestone_checkpoint_dir(milestone), task_t, [c.seq for c in bank],
+            cfg, cfg.milestone_checkpoint_dir(milestone), task_t, [c.seq for c in background_bank],
         )
         scoring_seconds = time.perf_counter() - scoring_started
         print(
@@ -96,7 +113,7 @@ def build_orpt_pairs(cfg: ExperimentConfig, milestone: int) -> Path:
     diagnostic.write_text(json.dumps(records, indent=2))
     rows = []
     for record in records:
-        prefix = messages(record["task_t"])
+        prefix = messages(record["task_t"], objective=cfg.objective)
         rows.append({
             "chosen": prefix + [{"role": "assistant", "content": record["chosen_sequence"]}],
             "rejected": prefix + [{"role": "assistant", "content": record["rejected_sequence"]}],
@@ -111,6 +128,53 @@ def build_orpt_pairs(cfg: ExperimentConfig, milestone: int) -> Path:
         flush=True,
     )
     return target
+
+
+def build_cross_sft_mode_pairs(cfg: ExperimentConfig, milestone: int) -> list[dict]:
+    """Compare exactly the two SFT basins, with equal participation per point."""
+    if milestone != 1 or len(cfg.train_task_values) != 1:
+        raise ValueError("cross_sft_modes currently requires one task and milestone 1")
+    rows = [json.loads(line) for line in cfg.sft_reference_data_path.read_text().splitlines() if line.strip()]
+    points = []
+    for row in rows:
+        point = parse_point(row["messages"][-1]["content"])
+        if point is None:
+            raise ValueError("SFT row contains an invalid coordinate")
+        points.append(point)
+    points = np.asarray(points, dtype=float)
+    centers = np.asarray(cfg.sft_balanced_mode_centers, dtype=float)
+    distances = np.linalg.norm(points[:, None, :] - centers[None, :, :], axis=2)
+    nearest = distances.argmin(axis=1)
+    groups = [points[(nearest == mode) & (distances[:, mode] <= cfg.sft_mode_radius)] for mode in range(2)]
+    n = cfg.sft_examples_per_mode
+    if len(rows) != 2 * n or any(len(group) != n for group in groups):
+        raise ValueError(f"source SFT data must contain exactly {n} points in each selected basin")
+    if len(set(cfg.cross_sft_offsets)) != len(cfg.cross_sft_offsets):
+        raise ValueError("cross_sft_offsets must be distinct")
+    task_t = cfg.train_task_values[0]
+    task = BraninTask(task_t, linear_x1=cfg.score_linear_x1)
+    left_scores, right_scores = (np.asarray(task(group)) for group in groups)
+    records = []
+    for offset in cfg.cross_sft_offsets:
+        if not 0 <= offset < n:
+            raise ValueError(f"cross_sft_offset {offset} is outside [0, {n})")
+        for right_index in range(n):
+            left_index = (right_index + offset) % n
+            delta = float(right_scores[right_index] - left_scores[left_index])
+            if delta <= 0:
+                raise ValueError(f"right basin does not win for offset={offset}, index={right_index}: {delta}")
+            records.append({
+                "task": task_name(0), "task_t": task_t,
+                "chosen_sequence": point_text(groups[1][right_index]),
+                "rejected_sequence": point_text(groups[0][left_index]),
+                "chosen_score": float(right_scores[right_index]),
+                "rejected_score": float(left_scores[left_index]),
+                "delta": delta, "offset": offset,
+                "score_linear_x1": cfg.score_linear_x1,
+            })
+    if len(records) != cfg.mi_target_pairs_per_task:
+        raise ValueError("cross_sft_offsets and mi_target_pairs_per_task disagree")
+    return records
 
 
 def train_orpt_milestone(cfg: ExperimentConfig, milestone: int) -> Path:

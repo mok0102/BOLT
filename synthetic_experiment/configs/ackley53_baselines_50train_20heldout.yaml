@@ -1,0 +1,43 @@
+# Heldout baselines using the completed Ackley-53 source trajectories.
+# BOLT/ORPT/STBO remain in the main run; this run stores the five new arms.
+experiment_id: synthetic_ackley53_baselines_v1
+objective: ackley53
+milestones: [50]
+num_train_tasks: 50
+num_heldout_tasks: 20
+train_task_t_override: [0.005, 0.025, 0.045, 0.065, 0.085, 0.105, 0.125, 0.145, 0.165, 0.185, 0.205, 0.225, 0.245, 0.265, 0.285, 0.305, 0.325, 0.345, 0.365, 0.385, 0.405, 0.425, 0.445, 0.465, 0.485, 0.505, 0.525, 0.545, 0.565, 0.585, 0.605, 0.625, 0.645, 0.665, 0.685, 0.705, 0.725, 0.745, 0.765, 0.785, 0.805, 0.825, 0.845, 0.865, 0.885, 0.905, 0.925, 0.945, 0.965, 0.985]
+heldout_task_t_override: [0.0375, 0.0875, 0.1375, 0.1875, 0.2375, 0.2875, 0.3375, 0.3875, 0.4375, 0.4875, 0.5375, 0.5875, 0.6375, 0.6875, 0.7375, 0.7875, 0.8375, 0.8875, 0.9375, 0.9875]
+baseline_source_run_dir: runs/synthetic_ackley53_50train_20heldout_additive_v1_h1
+
+init_size: 5
+oracle_budget: 50
+bo_seed: 42
+bo_candidate_pool_size: 128
+bo_lengthscale: 0.2
+bo_ucb_beta: 2.0
+proposal_source: llm
+sampling_temperature: 1.0
+base_checkpoint_dir: fine-tuning/query_plans/ckpt/Qwen2.5-3B-Instruct
+cuda_visible_devices: "6"
+torchtune_config: qwen_2_5_3B_lora.yaml
+torchtune_recipe: lora_finetune_distributed
+sft_epochs: 5
+
+build_orpt: false
+build_stbo: false
+build_mtbo: true
+build_pogpe: true
+build_sgpe: true
+build_optformer: true
+build_llambo: true
+mtbo_top_n_per_task: 20
+mtbo_max_train_points: 256
+gp_expert_top_n_per_task: 30
+optformer_epochs: 1
+optformer_context_length: 20
+optformer_windows_per_task: 50
+llambo_candidates: 8
+llambo_mc_samples: 4
+llambo_context_length: 20
+llambo_max_input_tokens: 2000000
+llambo_alpha: 0.1

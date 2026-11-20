@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import pandas as pd
 
+from .ackley import Ackley50Task, Ackley53Task
+from .metabo_branin import MetaBOBraninTask
+from .quadratic import QuadraticTask
 from .config import ExperimentConfig
 from .task_splits import task_name
 
@@ -49,7 +52,11 @@ def build_heldout_per_task(cfg: ExperimentConfig) -> pd.DataFrame:
                     continue
                 best_score = float(window.train_y.max())
                 best_value = -best_score
-                optimum_value = 10.0 * task_t
+                optimum_value = (Ackley53Task(task_t).optimum_value if cfg.objective == "ackley53" else
+                                 Ackley50Task(task_t).optimum_value if cfg.objective == "ackley50" else
+                                 QuadraticTask(task_t).optimum_value if cfg.objective == "quadratic" else
+                                 MetaBOBraninTask(task_t).optimum_value if cfg.objective == "metabo_branin" else
+                                 10.0 * task_t)
                 records.append({
                     "arm": arm,
                     "method": method,

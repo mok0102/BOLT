@@ -8,13 +8,14 @@ import numpy as np
 import pandas as pd
 
 from .branin import BraninTask
+from .ackley import Ackley53Task
 from .config import ExperimentConfig
 from .steps import _scaled, _uniform_points, write_trajectory
 from .task_splits import task_name
 
 
-def _features(x: np.ndarray, task_t: float) -> np.ndarray:
-    return np.column_stack((_scaled(np.asarray(x, dtype=float)), np.full(len(x), task_t)))
+def _features(x: np.ndarray, task_t: float, objective: str = "branin") -> np.ndarray:
+    return np.column_stack((_scaled(np.asarray(x, dtype=float), objective), np.full(len(x), task_t)))
 
 
 def _kernel(a: np.ndarray, b: np.ndarray, lengthscale: float) -> np.ndarray:
@@ -36,14 +37,15 @@ def train_mtbo_surrogate(cfg: ExperimentConfig, milestone: int) -> Path:
                 return destination
     chunks_x, chunks_y = [], []
     for index in range(milestone):
-        source = cfg.trajectories_dir / f"{task_name(index)}.csv"
+        source_root = cfg.baseline_source_run_dir or cfg.run_dir
+        source = source_root / "trajectories" / f"{task_name(index)}.csv"
         if not source.exists():
             raise FileNotFoundError(source)
         frame = pd.read_csv(source).nlargest(cfg.mtbo_top_n_per_task, 'train_y')
         if frame.empty:
             raise ValueError(f"{source}: no observations")
         x = np.asarray([json.loads(value) for value in frame.train_x], dtype=float)
-        chunks_x.append(_features(x, cfg.train_task_values[index]))
+        chunks_x.append(_features(x, cfg.train_task_values[index], cfg.objective))
         chunks_y.append(frame.train_y.to_numpy(dtype=float))
     x, y = np.concatenate(chunks_x), np.concatenate(chunks_y)
     if len(x) > cfg.mtbo_max_train_points:
@@ -85,15 +87,15 @@ def run_mtbo_bo(cfg: ExperimentConfig, task_t: float, destination: Path, *, seed
         raise FileNotFoundError(f"Train MTBO first: {checkpoint}")
     shared = _SharedGP(checkpoint, cfg)
     rng = np.random.default_rng(seed)
-    x = _uniform_points(rng, cfg.init_size)
-    task = BraninTask(task_t)
+    x = _uniform_points(rng, cfg.init_size, cfg.objective)
+    task = Ackley53Task(task_t) if cfg.objective == "ackley53" else BraninTask(task_t)
     y = np.asarray(task(x), dtype=float)
     partial = destination.with_suffix('.partial.csv')
     write_trajectory(partial, task_t, x, y)
     for _ in range(cfg.oracle_budget):
-        candidates = _uniform_points(rng, cfg.bo_candidate_pool_size)
-        observed = _features(x, task_t)
-        proposed = _features(candidates, task_t)
+        candidates = _uniform_points(rng, cfg.bo_candidate_pool_size, cfg.objective)
+        observed = _features(x, task_t, cfg.objective)
+        proposed = _features(candidates, task_t, cfg.objective)
         # Adapt the shared prediction to observed target-task residuals.
         residual = (y - shared.mean(observed)) / shared.scale
         kxx = _kernel(observed, observed, shared.lengthscale) + 1e-5 * np.eye(len(x))
@@ -104,7 +106,8 @@ def run_mtbo_bo(cfg: ExperimentConfig, task_t: float, destination: Path, *, seed
         mean = shared.mean(proposed) + shared.scale * (kxc.T @ alpha)
         variance = shared.scale**2 * np.maximum(1.0 - np.sum(solved**2, axis=0), 1e-8)
         acquisition = mean + cfg.bo_ucb_beta * np.sqrt(variance)
-        distance = np.linalg.norm(_scaled(candidates)[:, None] - _scaled(x)[None, :], axis=-1)
+        distance = np.linalg.norm(_scaled(candidates, cfg.objective)[:, None] -
+                                  _scaled(x, cfg.objective)[None, :], axis=-1)
         acquisition[np.min(distance, axis=1) < 1e-6] = -np.inf
         point = candidates[int(np.argmax(acquisition))]
         x = np.vstack((x, point))

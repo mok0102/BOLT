@@ -4,9 +4,12 @@ import math
 import random
 from pathlib import Path
 
+import numpy as np
+
 from .background_sampler import ReferenceAlignedDistribution
 from .candidate_bank import EligibleCandidate
 from .one_step_evaluator import run_candidates_one_step
+from ..prompts import format_task_t
 
 
 def paired_difference_stats(diffs: list[float]) -> tuple[float, float]:
@@ -17,6 +20,14 @@ def paired_difference_stats(diffs: list[float]) -> tuple[float, float]:
     return mean, se
 
 
+def background_bank_for_task(cfg, bank: list[EligibleCandidate]) -> list[EligibleCandidate]:
+    """Keep the lower-scoring fraction eligible for MI backgrounds."""
+    if cfg.mi_background_max_quantile == 1.0:
+        return bank
+    cutoff = float(np.quantile([candidate.y for candidate in bank], cfg.mi_background_max_quantile))
+    return [candidate for candidate in bank if candidate.y <= cutoff]
+
+
 def construct_pairs_for_task(cfg, task_name: str, task_t: float, bank: list[EligibleCandidate],
                              log_likelihoods: dict[str, float], rng: random.Random, work_dir: Path) -> list[dict]:
     if len(bank) < 3:
@@ -24,7 +35,7 @@ def construct_pairs_for_task(cfg, task_name: str, task_t: float, bank: list[Elig
     count = min(cfg.mi_max_candidates_per_task, len(bank) - 1)
     candidates = rng.sample(bank, count)
     reserved = {c.seq for c in candidates}
-    q = ReferenceAlignedDistribution(bank, log_likelihoods, cfg.mi_tau_q)
+    q = ReferenceAlignedDistribution(background_bank_for_task(cfg, bank), log_likelihoods, cfg.mi_tau_q)
     backgrounds, seeds = [], []
     for _ in range(cfg.mi_num_backgrounds):
         background = q.sample_background(cfg.init_size - 1, reserved, rng)
@@ -46,7 +57,7 @@ def construct_pairs_for_task(cfg, task_name: str, task_t: float, bank: list[Elig
             # prefer it when its own objective score is worse.
             if chosen.y <= rejected.y:
                 continue
-            pairs.append({"task": task_name, "task_t": task_t, "reference_sequence": f"task_t={task_t:.17g}",
+            pairs.append({"task": task_name, "task_t": task_t, "reference_sequence": f"task_t={format_task_t(task_t)}",
                           "chosen_sequence": chosen.seq, "chosen_score": chosen.y,
                           "rejected_sequence": rejected.seq, "rejected_score": rejected.y,
                           "delta": delta, "se": se})

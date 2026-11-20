@@ -1,5 +1,39 @@
 # Synthetic Branin evaluation figures
 
+## Quadratic and Ackley-53 figure sets
+
+The completed quadratic and Ackley-53 runs also have the Branin-style core
+figures (`main_bo_synthetic`, `main_bo_synthetic_new`, `fewshot_synthetic`,
+and the two `scaling_synthetic` plots) in
+`results/quadratic_baselines` and `results/ackley53_h1`, respectively.
+`plot_domain_reference.py` adds the milestone BO curves, best-of-k with final
+baseline references, and STBO/BOLT/ORPT score and regret figures. It reads
+the existing heldout trajectories and makes no oracle calls.
+
+```bash
+python synthetic_experiment/eval2/plot_domain_reference.py \
+  --config synthetic_experiment/configs/quadratic_30train_10heldout_h1.yaml \
+  --main-run runs/synthetic_quadratic_linear_t_uniform_30train_10heldout_h1_budget100 \
+  --reference-run POGPE=runs/synthetic_quadratic_linear_t_uniform_baselines_v1 \
+  --reference-run OptFormer=runs/synthetic_quadratic_linear_t_uniform_baselines_v1 \
+  --reference-run LLAMBO=runs/synthetic_quadratic_linear_t_uniform_baselines_v1 \
+  --out-dir synthetic_experiment/eval2/results/quadratic_baselines
+
+python synthetic_experiment/eval2/plot_domain_reference.py \
+  --config synthetic_experiment/configs/ackley53_h1_example.yaml \
+  --main-run runs/synthetic_ackley53_50train_20heldout_additive_v1_h1 \
+  --out-dir synthetic_experiment/eval2/results/ackley53_h1
+```
+
+The new `stbo_bolt_orpt_regret.csv` files contain mean, sample SD, and SEM
+over 10 quadratic or 20 Ackley-53 heldout tasks. The graphs use final
+milestones 30 and 50, respectively, and the configured BO budgets (100/50).
+
+For the quadratic STBO/POGPE/OptFormer/LLAMBO baselines, run
+`bash synthetic_experiment/sh_quadratic_baselines.sh all` from the BOLT root.
+It generates combined BOLT/ORPT/baseline figures and simple-regret CSVs in
+`synthetic_experiment/eval2/results/quadratic_baselines`.
+
 Run these commands from the `BOLT` directory. The scripts read the existing
 `runs/<experiment_id>/heldout/<arm>-<milestone>/task_XXXX.csv` trajectories
 (or `heldout/STBO` and `heldout/LLAMBO` for milestone-independent arms).

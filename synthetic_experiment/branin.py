@@ -87,9 +87,12 @@ class BraninTask:
     task_t: float
     maximize: bool = True
     parameters: BraninParameters = DEFAULT_PARAMETERS
+    linear_x1: float = 0.0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "task_t", _validate_task_t(self.task_t))
+        if not np.isfinite(self.linear_x1):
+            raise ValueError("linear_x1 must be finite")
 
     @property
     def task_id(self) -> str:
@@ -104,7 +107,10 @@ class BraninTask:
     def raw(self, x: ArrayLike) -> float | NDArray[np.float64]:
         """Return the conventional minimization value ``f_t(x)``."""
 
-        return branin(x, self.task_t, parameters=self.parameters)
+        values = branin(x, self.task_t, parameters=self.parameters)
+        tilt = self.linear_x1 * np.asarray(x, dtype=np.float64)[..., 0]
+        tilted = values - tilt
+        return float(tilted) if np.ndim(tilted) == 0 else tilted
 
     def __call__(self, x: ArrayLike) -> float | NDArray[np.float64]:
         """Return a score; by default larger is better, as in peptide BOLT."""

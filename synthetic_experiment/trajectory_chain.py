@@ -7,7 +7,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import pandas as pd
+import numpy as np
 
+from .branin import BRANIN_BOUNDS
 from .config import ExperimentConfig
 from .prompts import messages
 from .steps import (
@@ -35,10 +37,23 @@ def build_sft_data(cfg: ExperimentConfig, milestone: int) -> Path:
     rows = []
     for index, task_t in enumerate(cfg.train_task_values[:milestone]):
         frame = pd.read_csv(cfg.trajectories_dir / f"{task_name(index)}.csv")
-        ranked = frame.nlargest(cfg.sft_top_n_per_task, "train_y")
+        if cfg.sft_balanced_mode_centers is None:
+            ranked = frame.nlargest(cfg.sft_top_n_per_task, "train_y")
+        else:
+            points = np.asarray([json.loads(value) for value in frame.train_x], dtype=float)
+            centers = np.asarray(cfg.sft_balanced_mode_centers, dtype=float)
+            distances = np.linalg.norm(points[:, None, :] - centers[None, :, :], axis=2)
+            nearest = distances.argmin(axis=1)
+            selections = []
+            for mode in range(2):
+                eligible = frame.loc[(nearest == mode) & (distances[:, mode] <= cfg.sft_mode_radius)]
+                if len(eligible) < cfg.sft_examples_per_mode:
+                    raise RuntimeError(f"task {index} mode {mode}: only {len(eligible)} eligible SFT points")
+                selections.append(eligible.nlargest(cfg.sft_examples_per_mode, "train_y"))
+            ranked = pd.concat(selections)
         for row in ranked.itertuples():
             point = json.loads(row.train_x)
-            rows.append({"messages": messages(task_t, point)})
+            rows.append({"messages": messages(task_t, point, cfg.objective)})
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("".join(json.dumps(row) + "\n" for row in rows))
     return target
@@ -75,6 +90,15 @@ def _run_task_stage(cfg: ExperimentConfig, task_indices: list[int], checkpoint: 
         return
 
     initial_by_task = {}
+    if checkpoint is None and cfg.sft_balanced_mode_centers is not None:
+        centers = np.asarray(cfg.sft_balanced_mode_centers, dtype=float)
+        lows, highs = np.asarray(BRANIN_BOUNDS, dtype=float).T
+        for index in pending:
+            rng = np.random.default_rng(cfg.bo_seed + index)
+            batches = [center + rng.normal(0, cfg.sft_mode_initial_std,
+                                            size=(cfg.sft_examples_per_mode, 2))
+                       for center in centers]
+            initial_by_task[index] = np.clip(np.vstack(batches), lows, highs)
     if checkpoint is not None and cfg.proposal_source == "llm":
         print(f"[chain] loading shared checkpoint once for {len(pending)} tasks: {checkpoint}", flush=True)
         loaded = _load_hf_model(checkpoint, cfg.base_checkpoint_dir)

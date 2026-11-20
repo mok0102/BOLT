@@ -23,7 +23,7 @@ def generate(cfg, milestone: int, run_dirs: dict[str, Path], out_dir: Path) -> P
         return None
     style.style_axis(ax)
     ax.set_xlabel('Initial proposal count (k)')
-    ax.set_ylabel('Best-of-k Branin score (higher is better)')
+    ax.set_ylabel(f'Best-of-k {cfg.objective.capitalize()} score (higher is better)')
     ax.set_xticks(range(1, cfg.init_size + 1))
     style.place_legend(ax)
     return style.savefig(fig, out_dir, 'fewshot_synthetic')

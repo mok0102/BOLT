@@ -5,6 +5,23 @@ from .steps import run_bo
 from .task_splits import task_name
 
 
+def selected_arms(cfg: ExperimentConfig, arm: str) -> list[str]:
+    """Expand a method name to its configured milestone arms."""
+    from .aggregate import arms
+
+    available = arms(cfg)
+    if arm.lower() == "all":
+        return available
+    if arm.upper() == "ORPT":
+        selected = [name for name in available if name.startswith("ORPT-")]
+        if not selected:
+            raise ValueError("ORPT is not enabled in this config")
+        return selected
+    if arm not in available:
+        raise ValueError(f"unknown heldout arm {arm!r}; available: {available}")
+    return [arm]
+
+
 def checkpoint_for_arm(cfg: ExperimentConfig, arm: str):
     kind, value = arm.split("-", 1)
     return cfg.orpt_checkpoint_dir(int(value)) if kind == "ORPT" else cfg.milestone_checkpoint_dir(int(value))

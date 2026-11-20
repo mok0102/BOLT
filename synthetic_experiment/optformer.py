@@ -8,9 +8,11 @@ import numpy as np
 import pandas as pd
 
 from .branin import BraninTask
+from .quadratic import QuadraticTask
+from .ackley import Ackley53Task
 from .config import ExperimentConfig
-from .prompts import SYSTEM_PROMPT, format_task_t, parse_point, point_text
-from .steps import FINE_TUNING_DIR, _load_hf_model, _run, _uniform_points, cleanup_intermediate_epochs, write_trajectory
+from .prompts import SYSTEM_PROMPT, QUADRATIC_SYSTEM_PROMPT, ACKLEY53_SYSTEM_PROMPT, parse_point, point_text, task_context
+from .steps import FINE_TUNING_DIR, _load_hf_model, _run, _uniform_points, baseline_initial_points, cleanup_intermediate_epochs, write_trajectory
 from .task_splits import task_name
 
 
@@ -18,10 +20,15 @@ def _score_bin(score: float, edges: list[float]) -> int:
     return int(np.searchsorted(edges, score, side='right'))
 
 
-def _history_text(task_t: float, x: np.ndarray, y: np.ndarray, edges: list[float], limit: int) -> str:
-    rows = [f"{point_text(point)} -> bin {_score_bin(float(score), edges)}"
+def _history_text(task_t: float, x: np.ndarray, y: np.ndarray, edges: list[float], limit: int,
+                  objective: str = "branin") -> str:
+    rows = [f"{point_text(point, objective)} -> bin {_score_bin(float(score), edges)}"
             for point, score in zip(x[-limit:], y[-limit:])]
-    return f"task_t={format_task_t(task_t)}\nObserved points (higher bin is better):\n" + "\n".join(rows) + "\nPropose the next point as [x1, x2]."
+    context = task_context(task_t, objective).split("\n")[0]
+    shape = ("a JSON array with 50 binary entries followed by 3 real entries"
+             if objective == "ackley53" else "[x1, x2, x3]" if objective == "quadratic"
+             else "[x1, x2]")
+    return f"{context}\nObserved points (higher bin is better):\n" + "\n".join(rows) + f"\nPropose the next point as {shape}."
 
 
 def train_optformer(cfg: ExperimentConfig, milestone: int) -> Path:
@@ -32,7 +39,8 @@ def train_optformer(cfg: ExperimentConfig, milestone: int) -> Path:
         return final
     source_frames = []
     for index in range(milestone):
-        path = cfg.trajectories_dir / f"{task_name(index)}.csv"
+        source_root = cfg.baseline_source_run_dir or cfg.run_dir
+        path = source_root / "trajectories" / f"{task_name(index)}.csv"
         if not path.exists():
             raise FileNotFoundError(path)
         source_frames.append(pd.read_csv(path))
@@ -50,9 +58,10 @@ def train_optformer(cfg: ExperimentConfig, milestone: int) -> Path:
             eligible = np.unique(np.linspace(1, len(x) - 1, cfg.optformer_windows_per_task, dtype=int))
         for step in eligible:
             rows.append({'messages': [
-                {'role': 'system', 'content': SYSTEM_PROMPT},
-                {'role': 'user', 'content': _history_text(cfg.train_task_values[index], x[:step], y[:step], edges, cfg.optformer_context_length)},
-                {'role': 'assistant', 'content': point_text(x[step])},
+                {'role': 'system', 'content': ACKLEY53_SYSTEM_PROMPT if cfg.objective == "ackley53" else
+                 QUADRATIC_SYSTEM_PROMPT if cfg.objective == "quadratic" else SYSTEM_PROMPT},
+                {'role': 'user', 'content': _history_text(cfg.train_task_values[index], x[:step], y[:step], edges, cfg.optformer_context_length, cfg.objective)},
+                {'role': 'assistant', 'content': point_text(x[step], cfg.objective)},
             ]})
     data_path = data_dir / f'train_data_{milestone}.jsonl'
     data_path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
@@ -87,24 +96,29 @@ def run_optformer_bo(cfg: ExperimentConfig, task_t: float, destination: Path, *,
     import torch
     rng = np.random.default_rng(seed)
     torch.manual_seed(seed)
-    x = _uniform_points(rng, cfg.init_size)
-    task = BraninTask(task_t)
+    x = baseline_initial_points(cfg, rng)
+    task = (Ackley53Task(task_t) if cfg.objective == "ackley53" else
+            QuadraticTask(task_t) if cfg.objective == "quadratic" else BraninTask(task_t))
     y = np.asarray(task(x), dtype=float)
     partial = destination.with_suffix('.partial.csv')
     write_trajectory(partial, task_t, x, y)
     fallback_count = 0
     for _ in range(cfg.oracle_budget):
-        user = _history_text(task_t, x, y, edges, cfg.optformer_context_length)
-        prompt = tokenizer.apply_chat_template([{'role': 'system', 'content': SYSTEM_PROMPT},
+        user = _history_text(task_t, x, y, edges, cfg.optformer_context_length, cfg.objective)
+        system = (ACKLEY53_SYSTEM_PROMPT if cfg.objective == "ackley53" else
+                  QUADRATIC_SYSTEM_PROMPT if cfg.objective == "quadratic" else SYSTEM_PROMPT)
+        prompt = tokenizer.apply_chat_template([{'role': 'system', 'content': system},
                                                 {'role': 'user', 'content': user}], tokenize=False, add_generation_prompt=True)
         inputs = tokenizer(prompt, return_tensors='pt').to(device)
         with torch.inference_mode():
             output = model.generate(**inputs, do_sample=True, temperature=cfg.sampling_temperature,
-                                    max_new_tokens=32, pad_token_id=tokenizer.pad_token_id)
+                                    max_new_tokens=192 if cfg.objective == "ackley53" else
+                                    48 if cfg.objective == "quadratic" else 32,
+                                    pad_token_id=tokenizer.pad_token_id)
         text = tokenizer.decode(output[0, inputs.input_ids.shape[1]:], skip_special_tokens=True)
-        point = parse_point(text)
+        point = parse_point(text, cfg.objective)
         if point is None:
-            point = _uniform_points(rng, 1)[0]
+            point = _uniform_points(rng, 1, cfg.objective)[0]
             fallback_count += 1
         x = np.vstack([x, point])
         y = np.append(y, task(point))

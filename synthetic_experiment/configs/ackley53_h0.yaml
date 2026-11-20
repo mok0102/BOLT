@@ -1,0 +1,48 @@
+# Ackley-53: 50 binary coordinates plus 3 continuous coordinates in [-1, 1].
+# Each task adds a linear bit term; continuous optimum remains [0, 0, 0].
+experiment_id: synthetic_ackley53_50train_20heldout_additive_v1_h0
+objective: ackley53
+milestones: [1, 2, 5, 10, 20, 30, 40, 50]
+num_train_tasks: 50
+num_heldout_tasks: 20
+# Fixed uniform grids over the same t domain [0, 1), with no overlap.
+train_task_t_override: [0.005, 0.025, 0.045, 0.065, 0.085, 0.105, 0.125, 0.145, 0.165, 0.185, 0.205, 0.225, 0.245, 0.265, 0.285, 0.305, 0.325, 0.345, 0.365, 0.385, 0.405, 0.425, 0.445, 0.465, 0.485, 0.505, 0.525, 0.545, 0.565, 0.585, 0.605, 0.625, 0.645, 0.665, 0.685, 0.705, 0.725, 0.745, 0.765, 0.785, 0.805, 0.825, 0.845, 0.865, 0.885, 0.905, 0.925, 0.945, 0.965, 0.985]
+heldout_task_t_override: [0.0375, 0.0875, 0.1375, 0.1875, 0.2375, 0.2875, 0.3375, 0.3875, 0.4375, 0.4875, 0.5375, 0.5875, 0.6375, 0.6875, 0.7375, 0.7875, 0.8375, 0.8875, 0.9375, 0.9875]
+oracle_budget: 50
+init_size: 5
+bo_seed: 42
+bo_candidate_pool_size: 128
+bo_lengthscale: 0.2
+bo_ucb_beta: 2.0
+trajectory_parallel_workers: 2
+table_k_checkpoints: [0, 1, 2, 5, 10, 20, 30, 40, 50]
+
+proposal_source: llm
+sampling_temperature: 1.0
+sft_top_n_per_task: 20
+sft_epochs: 5
+torchtune_config: qwen_2_5_3B_lora.yaml
+torchtune_recipe: lora_finetune_distributed
+base_checkpoint_dir: fine-tuning/query_plans/ckpt/Qwen2.5-3B-Instruct
+cuda_visible_devices: "7"
+
+build_orpt: true
+build_stbo: true
+orpt_epochs: 1
+orpt_beta: 0.1
+orpt_lr: 1.0e-5
+orpt_torchtune_config: qwen_2_5_3B_lora_dpo.yaml
+orpt_torchtune_recipe: lora_dpo_distributed
+mi_num_backgrounds: 8
+mi_target_pairs_per_task: 30
+mi_max_candidates_per_task: 30
+mi_tau_q: 1.0
+mi_z_min: 1.0
+mi_delta_t: 0.0
+mi_bo_steps: 0
+mi_utility_mode: terminal_best
+mi_parallel_workers: 16
+mi_seed: 42
+mi_bo_candidate_pool_size: 512
+mi_bo_lengthscale: 0.2
+mi_bo_ucb_beta: 0.0

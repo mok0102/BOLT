@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import fire
 
-from .aggregate import arms, build_summary
+from .aggregate import build_summary
 from .config import load_config
-from .heldout_eval import run_heldout_eval
+from .heldout_eval import run_heldout_eval, selected_arms
 from .orpt import build_orpt_pairs
 from .trajectory_chain import run_trajectory_chain
 
@@ -34,7 +34,7 @@ class CLI:
 
     def heldout_eval(self, config: str, arm: str = "all") -> None:
         cfg = load_config(config)
-        for name in arms(cfg) if arm == "all" else [arm]:
+        for name in selected_arms(cfg, arm):
             run_heldout_eval(cfg, name)
 
     def aggregate(self, config: str) -> None:
