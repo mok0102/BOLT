@@ -18,22 +18,47 @@ under half the 15.0 hard floor (visually confirmed: the two 3-line pastel
 families were nearly indistinguishable from each other and from MTBO/STBO
 in a crowded fig1b with every baseline on screen at once).
 
-Fix: ARM_COLOR is solid (6-digit hex, no alpha) for every arm now. BOLT's
-navy and ORPT's red are unchanged (explicit instruction -- ORPT stays the
-one reserved red/pink/red-orange hue, no baseline may use that family).
-The other 5 are the dataviz skill's own validated reference-palette hues
-(references/palette.md's 8-slot categorical set), picking the non-blue/
-non-red slots so nothing competes with BOLT/ORPT: aqua, yellow, magenta,
-green, violet. figures/main_bo.py's _shade() was changed from an alpha ramp
-to a solid lightness tint (toward white, in sRGB) for the POGPE/SGPE
-n_experts family, for the same reason: alpha below ~0.5 over an unknown
-background is exactly what pushed the old palette below the chroma floor.
+Fix (2026-10-11): ARM_COLOR made solid (6-digit hex, no alpha) for every arm.
+BOLT's navy and ORPT's red stayed fixed. The other 5 were set to the dataviz
+skill's own validated reference-palette hues (references/palette.md's 8-slot
+categorical set), non-blue/non-red slots: aqua, yellow, magenta, green,
+violet.
 
-Validated (adjacent pairs, light mode, the dataviz skill's own classification
-for line charts -- see validate_palette.py): lightness band and normal-vision
-floor pass for all 7 anchor hues; BOLT's navy chroma is 0.09 (just under the
-0.10 floor, i.e. slightly closer to gray than the skill's floor -- left as
-explicit instruction, not treated as a defect to silently correct).
+UPDATE 2026-10-19 (cross-domain unification): that 2026-10-11 palette was
+only ever applied on this (mol) branch -- main-orpt-peptide still carried the
+pre-fix alpha palette, so OptFormer/MTBO/POGPE/SGPE/STBO rendered with
+completely different hues across the mol vs. peptide paper figures. Taking
+this branch's palette as canonical and porting it is the fix, but first
+re-validated the 5 non-fixed anchors against a real published qualitative
+palette (Paul Tol's "Muted", 9 colors) rather than just keeping the dataviz
+skill's own picks -- a literal swap to Tol Muted was rejected: 2 of its 9
+members (cyan, sand) fail this repo's own contrast-vs-white floor outright
+(1.6-1.7:1 against the 3:1 minimum, i.e. nearly invisible on a white chart
+surface) and a 3rd (teal) narrowly misses the chroma floor. The 5 Tol-Muted
+members that DO clear this repo's lightness-band/chroma-floor/contrast
+checks -- teal, olive, purple, green, wine -- replace the previous aqua/
+yellow/magenta/green/violet picks below, chosen to also preserve each arm's
+rough hue identity (STBO stays teal-ish, SGPE stays green, MTBO stays
+yellow-ish via olive, POGPE stays magenta-ish via purple, OptFormer stays
+purple-ish via wine). BOLT/ORPT are untouched.
+
+figures/main_bo.py's _shade() (POGPE/SGPE's n_experts lightness ramp) was
+also changed again: from a flat sRGB blend (whose equal numeric steps did
+NOT correspond to equal perceived lightness -- the 3 POGPE/SGPE lines were
+still hard to tell apart) to a blend in OKLab lightness, holding hue+chroma
+fixed. See main_bo.py's _shade() docstring for the exact math.
+
+Validated (adjacent pairs, light mode, dataviz skill's checks -- see
+validate_palette.py): lightness band and normal-vision floor pass for all 7
+anchor hues; BOLT's navy chroma is 0.09 (just under the 0.10 floor, i.e.
+slightly closer to gray than the skill's floor -- left as explicit
+instruction, not treated as a defect to silently correct). Full all-pairs
+CVD separation across all 11 rendered lines (5 single-line arms + the two
+3-line POGPE/SGPE families) is NOT achievable -- confirmed by brute-force
+search over Tol-Muted assignments -- consistent with the dataviz skill's own
+documented limit that its 8-hue default can't clear all-pairs past 3 slots
+either. Legend-order adjacency is the realistic safety target; the legend
+itself (always rendered, see place_legend()) covers the rest.
 """
 
 from __future__ import annotations
@@ -64,16 +89,16 @@ ARM_COLOR: dict[str, str] = {
     "ORPT-H1":   "#DC0000",
     "ORPT-MI":   "#DC0000",
 
-    # Baselines -- the dataviz skill's own validated reference-palette hues
-    # (references/palette.md), non-blue/non-red slots only (blue stays clear
-    # of BOLT's navy; red is ORPT's). All solid -- see this module's own
-    # docstring for why alpha was dropped.
+    # Baselines -- 5 of Paul Tol's "Muted" qualitative palette, picked for
+    # clearing this repo's own lightness-band/chroma-floor/contrast checks
+    # (2 Tol Muted members don't -- see this module's own docstring). All
+    # solid -- see this module's own docstring for why alpha was dropped.
     "BOLT":      "#3C5488",  # unchanged (explicit instruction)
-    "STBO":      "#1BAF7A",  # aqua
-    "MTBO":      "#EDA100",  # yellow
-    "POGPE":     "#E87BA4",  # magenta
-    "SGPE":      "#008300",  # green
-    "OptFormer": "#4A3AA7",  # violet
+    "STBO":      "#44AA99",  # teal
+    "MTBO":      "#999933",  # olive
+    "POGPE":     "#AA4499",  # purple
+    "SGPE":      "#117733",  # green
+    "OptFormer": "#882255",  # wine
     "LLAMBO":    "#6F6F6F",  # unused for mol (no port); left as a plain grey
 }
 # Distinct linestyle per arm within the ORPT-H0/H1 ablation pair, since they

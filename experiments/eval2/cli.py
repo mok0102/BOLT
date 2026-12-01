@@ -1,15 +1,27 @@
-"""Single entry point for the mol eval chain (this branch is mol-dedicated --
-see core/spec.py and domains/mol.py). generate_raw/incumbent/fixed_target_bo/
-baselines_report/fewshot/scaling/ablation are peptide's live-compute/summary-CSV
-subcommands, inherited as-is; they call into domains.mol, which has NO live-compute
-port (raises NotImplementedError by name -- see domains/mol.py's own docstring
-for why: mol's real sampling/BO already exists in mol_experiment/, just never
-wired through these engines) and no summary-CSV writer either. main_bo_fig1b and
-main_results_table are the two that DO work for mol today: they read
-already-computed heldout trajectories (mol_experiment.cli eval's own output,
-runs/mol/<experiment_id>/heldout/<arm>-<milestone>/task_XXXX.csv) through a thin
-on-disk symlink layer -- see link_heldout below -- into the directory shape
-bo_work_dir_for expects.
+"""Single entry point for the eval chain, for EITHER domain.
+
+UPDATE 2026-11-11: this CLI is no longer mol-dedicated. `--domain
+{peptide,mol}` (default: mol, so every previous invocation is unchanged)
+selects the domain module at run time via a deferred import in main(), the
+same pattern compute/true_budget.py already used, instead of binding
+`domains.mol` at import time. domains/peptide.py is live again and has full
+interface parity for the figure/table path.
+
+Domain-specific caveats still apply to the *live-compute* subcommands:
+generate_raw/incumbent/fixed_target_bo are peptide's engines, and domains.mol
+has NO live-compute port (raises NotImplementedError by name -- see
+domains/mol.py's own docstring for why: mol's real sampling/BO already exists
+in mol_experiment/, just never wired through these engines) and no summary-CSV
+writer either. So for mol, main_bo_fig1b and main_results_table are the two
+that work: they read already-computed heldout trajectories
+(mol_experiment.cli eval's own output,
+runs/mol/<experiment_id>/heldout/<arm>-<milestone>/task_XXXX.csv) through a
+thin on-disk symlink layer -- see link_heldout below -- into the directory
+shape bo_work_dir_for expects. For peptide, every subcommand works.
+
+main_bo_fig1b and main_results_table also take an optional --h0-run-dir, which
+adds the ORPT-H0 rollout-horizon ablation to the baseline comparison. Omit it
+and the output is byte-identical to before that flag existed.
 
 Run as a module from the BOLT repo root:
 
@@ -42,8 +54,8 @@ from pathlib import Path
 
 from .compute import fixed_target_bo, generate_raw, incumbent, reports
 from .core.arms import load_arms
+from .core.spec import DOMAIN_SLUG
 from .core.pools import bo_k_checkpoints
-from .domains import mol as domain
 from .figures import ablation, fewshot, main_bo, main_results_table, scaling
 
 
@@ -68,7 +80,7 @@ def _parse_run_dirs(pairs: list[str]) -> dict[str, Path]:
     return out
 
 
-def _load(args):
+def _load(domain, args):
     """Shared setup for the compute subcommands: config, GPU pinning, arms."""
     cfg = domain.load_config(args.config)
     if args.cuda_visible_devices is not None:
@@ -134,7 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--target-pool-size", type=int, required=True, help="Must match the init pool size "
                     "every unit under <run-dir>/heldout/ was actually evaluated at (eval_init_size)")
 
-    p = sub.add_parser("main_bo_fig1b", help="mol only: fig:main-bo, paper-Figure-1(b)-style, "
+    p = sub.add_parser("main_bo_fig1b", help="fig:main-bo, paper-Figure-1(b)-style, "
                         "one line per milestone/n_experts per arm -- see figures/main_bo.py::generate_fig1b")
     p.add_argument("--config", required=True, type=Path)
     p.add_argument("--bolt-run-dir", required=True, type=Path)
@@ -142,6 +154,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--task-set", default="heldout")
     p.add_argument("--target-pool-size", type=int, default=None, help="Default: cfg.init_size")
     p.add_argument("--orpt-arm", default="ORPT-H1")
+    p.add_argument("--h0-run-dir", default=None, type=Path,
+                    help="Optional ORPT-H0 (rollout-horizon ablation) run dir. When given, H0 is "
+                         "added to this baseline comparison; omit it to reproduce the previous output exactly.")
+    p.add_argument("--h0-arm", default="ORPT-H0")
     p.add_argument("--representative-milestones", default=None,
                     help="Comma-separated BOLT/ORPT milestones shown against every baseline in the "
                     "non-boltorpt PNGs (MTBO/OptFormer are always pinned to --single-milestone regardless). "
@@ -149,13 +165,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--single-milestone", type=int, default=900, help="MTBO/OptFormer's fixed comparison point")
     p.add_argument("--out-dir", required=True, type=Path)
 
-    p = sub.add_parser("main_results_table", help="mol only: tab:main-results")
+    p = sub.add_parser("main_results_table", help="tab:main-results")
     p.add_argument("--config", required=True, type=Path)
     p.add_argument("--bolt-run-dir", required=True, type=Path)
     p.add_argument("--orpt-run-dir", required=True, type=Path)
     p.add_argument("--task-set", default="heldout")
     p.add_argument("--target-pool-size", type=int, default=None, help="Default: cfg.init_size")
     p.add_argument("--orpt-arm", default="ORPT-H1")
+    p.add_argument("--h0-run-dir", default=None, type=Path,
+                    help="Optional ORPT-H0 (rollout-horizon ablation) run dir. When given, H0 is "
+                         "added to this baseline comparison; omit it to reproduce the previous output exactly.")
+    p.add_argument("--h0-arm", default="ORPT-H0")
     p.add_argument("--out-dir", required=True, type=Path)
 
     p = sub.add_parser("fewshot", help="fig:fewshot")
@@ -175,23 +195,44 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--task-set", default="heldout")
     p.add_argument("--out-dir", required=True, type=Path)
 
+    # --domain belongs to each subcommand, not the top level: every other flag
+    # in this CLI is subcommand-scoped, so a top-level one would have to be
+    # typed before the subcommand and is an easy mistake. Attaching it here
+    # (rather than in each add_parser call) keeps the subparsers above
+    # uncluttered. Deliberately NOT also declared at top level -- argparse
+    # would let the subparser default silently overwrite a top-level value,
+    # which for this flag means quietly running the wrong domain.
+    for _subparser in sub.choices.values():
+        _subparser.add_argument(
+            "--domain", choices=("peptide", "mol"), default="mol",
+            help="Which domain to run (default: mol, matching this CLI's previous behaviour)")
+
     return parser
 
 
 def main() -> None:
     args = build_parser().parse_args()
 
+    # Deferred import, same pattern as compute/true_budget.py: the domain
+    # module is chosen at run time instead of being bound at import time, so
+    # this CLI is no longer locked to one domain.
+    if args.domain == "peptide":
+        from .domains import peptide as domain
+    else:
+        from .domains import mol as domain
+    domain_slug = getattr(domain, "NAME", DOMAIN_SLUG)
+
     if args.command == "generate_raw":
-        cfg, specs, task_sets = _load(args)
+        cfg, specs, task_sets = _load(domain, args)
         generate_raw.run(domain, cfg, specs, task_sets)
 
     elif args.command == "incumbent":
-        cfg, specs, task_sets = _load(args)
+        cfg, specs, task_sets = _load(domain, args)
         incumbent.run(domain, cfg, specs, task_sets, args.out_dir,
                       n_proposals_checkpoints=_int_list(args.n_proposals_checkpoints))
 
     elif args.command == "fixed_target_bo":
-        cfg, specs, task_sets = _load(args)
+        cfg, specs, task_sets = _load(domain, args)
         fixed_target_bo.run(domain, cfg, specs, task_sets, args.out_dir,
                             target_pool_sizes=_int_list(args.target_pool_sizes),
                             limit_tasks=args.limit_tasks)
@@ -203,6 +244,7 @@ def main() -> None:
 
     elif args.command == "main_bo":
         main_bo.generate(
+            domain,
             milestone=args.milestone,
             config_path=args.config,
             run_dirs=_parse_run_dirs(args.run_dir),
@@ -217,12 +259,15 @@ def main() -> None:
             results_dirs=_csv_list(args.results_dir),
             task_set=args.task_set,
             out_dir=args.out_dir,
+            domain_slug=domain_slug,
         )
 
     elif args.command == "scaling":
         results_dirs = _csv_list(args.results_dir)
-        scaling.generate_init(results_dirs=results_dirs, task_set=args.task_set, out_dir=args.out_dir)
-        scaling.generate_finalbo(results_dirs=results_dirs, task_set=args.task_set, out_dir=args.out_dir)
+        scaling.generate_init(results_dirs=results_dirs, task_set=args.task_set, out_dir=args.out_dir,
+                              domain_slug=domain_slug)
+        scaling.generate_finalbo(results_dirs=results_dirs, task_set=args.task_set, out_dir=args.out_dir,
+                                 domain_slug=domain_slug)
 
     elif args.command == "ablation":
         ablation.generate(
@@ -230,6 +275,7 @@ def main() -> None:
             task_set=args.task_set,
             milestone=args.milestone,
             out_dir=args.out_dir,
+            domain_slug=domain_slug,
         )
 
     elif args.command == "link_heldout":
@@ -242,6 +288,7 @@ def main() -> None:
         if args.representative_milestones is not None:
             kwargs["representative_milestones"] = tuple(_int_list(args.representative_milestones))
         main_bo.generate_fig1b(
+            domain,
             config_path=args.config,
             bolt_run_dir=args.bolt_run_dir,
             orpt_run_dir=args.orpt_run_dir,
@@ -250,11 +297,14 @@ def main() -> None:
             target_pool_size=args.target_pool_size,
             orpt_arm=args.orpt_arm,
             single_milestone=args.single_milestone,
+            h0_run_dir=args.h0_run_dir,
+            h0_arm=args.h0_arm,
             **kwargs,
         )
 
     elif args.command == "main_results_table":
         main_results_table.generate(
+            domain,
             config_path=args.config,
             bolt_run_dir=args.bolt_run_dir,
             orpt_run_dir=args.orpt_run_dir,
@@ -262,6 +312,8 @@ def main() -> None:
             out_dir=args.out_dir,
             target_pool_size=args.target_pool_size,
             orpt_arm=args.orpt_arm,
+            h0_run_dir=args.h0_run_dir,
+            h0_arm=args.h0_arm,
         )
 
 

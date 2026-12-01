@@ -35,7 +35,6 @@ import pandas as pd
 
 from ..core.arms import ArmSpec, bo_work_dir_for
 from ..core.spec import DOMAIN_SLUG
-from ..domains import mol as domain
 from . import style
 from .labels import paper_arm
 
@@ -49,7 +48,7 @@ from .labels import paper_arm
 MILESTONE_INDEPENDENT_ARMS = ("STBO",)  # mol has no LLAMBO port (domains/mol.py)
 
 
-def _available_task_ids(cfg, run_dir: Path, task_set: str, arm: str, milestone: int, pool_size: int) -> tuple[Path, set]:
+def _available_task_ids(domain, cfg, run_dir: Path, task_set: str, arm: str, milestone: int, pool_size: int) -> tuple[Path, set]:
     work_dir = bo_work_dir_for(ArmSpec(arm=arm, milestone=milestone, run_dir=run_dir), task_set, pool_size)
     available = {
         task_id
@@ -59,7 +58,7 @@ def _available_task_ids(cfg, run_dir: Path, task_set: str, arm: str, milestone: 
     return work_dir, available
 
 
-def _arm_curve(cfg, work_dir: Path, task_ids, oracle_budget: int) -> pd.Series | None:
+def _arm_curve(domain, cfg, work_dir: Path, task_ids, oracle_budget: int) -> pd.Series | None:
     series_list = []
     for task_id in task_ids:
         csv_path = work_dir / domain.trajectory_csv_name(task_id)
@@ -76,7 +75,7 @@ def _arm_curve(cfg, work_dir: Path, task_ids, oracle_budget: int) -> pd.Series |
     return pd.concat(series_list, axis=1).mean(axis=1, skipna=True)
 
 
-def _arm_curve_stats(cfg, work_dir: Path, task_ids, oracle_budget: int) -> tuple[pd.Series, pd.Series] | tuple[None, None]:
+def _arm_curve_stats(domain, cfg, work_dir: Path, task_ids, oracle_budget: int) -> tuple[pd.Series, pd.Series] | tuple[None, None]:
     """Same per-task series as _arm_curve, but also returns a cross-task
     spread at each oracle-calls index (for a std-dev band) -- kept separate
     from _arm_curve rather than changing its return shape, since generate()
@@ -104,6 +103,7 @@ def _arm_curve_stats(cfg, work_dir: Path, task_ids, oracle_budget: int) -> tuple
 
 
 def generate(
+    domain,
     milestone: int,
     config_path: Path,
     run_dirs: dict[str, Path],
@@ -125,7 +125,7 @@ def generate(
     available: dict[str, set] = {}
     for arm, run_dir in run_dirs.items():
         arm_milestone = 0 if arm in MILESTONE_INDEPENDENT_ARMS else milestone
-        work_dir, ids = _available_task_ids(cfg, run_dir, task_set, arm, arm_milestone, pool_size)
+        work_dir, ids = _available_task_ids(domain, cfg, run_dir, task_set, arm, arm_milestone, pool_size)
         work_dirs[arm] = (work_dir, arm_milestone)
         if ids:
             available[arm] = ids
@@ -151,7 +151,7 @@ def generate(
         if arm not in available:
             continue
         work_dir, _arm_milestone = work_dirs[arm]
-        curve = _arm_curve(cfg, work_dir, shared, cfg.oracle_budget)
+        curve = _arm_curve(domain, cfg, work_dir, shared, cfg.oracle_budget)
         if curve is None:
             continue
         ax.plot(
@@ -172,7 +172,7 @@ def generate(
     ax.set_xlabel("Oracle calls after initialization")
     ax.set_ylabel(domain.OBJECTIVE_LABEL)
     style.place_legend(ax)
-    return style.savefig(fig, out_dir, f"main_bo_{DOMAIN_SLUG}")
+    return style.savefig(fig, out_dir, f"main_bo_{getattr(domain, 'NAME', DOMAIN_SLUG)}")
 
 
 # --- fig:main-bo, paper-Figure-1(b)-style reproduction (ORPT added) ---------
@@ -192,24 +192,59 @@ FIG1B_BOLTORPT_MILESTONES: tuple[int, ...] = (126, 252, 378, 630, 900)  # boltor
 FIG1B_N_EXPERTS: tuple[int, ...] = (5, 10, 20)
 
 
-def _shade(base_color: str, frac: float, tint_range: tuple[float, float] = (0.55, 0.0)):
+def _srgb_to_linear(c: float) -> float:
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def _linear_to_srgb(c: float) -> float:
+    c = max(0.0, min(1.0, c))
+    return 12.92 * c if c <= 0.0031308 else 1.055 * (c ** (1 / 2.4)) - 0.055
+
+
+def _oklab_from_linear(r: float, g: float, b: float) -> tuple[float, float, float]:
+    l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+    m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
+    s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+    l, m, s = l ** (1 / 3), m ** (1 / 3), s ** (1 / 3)
+    return (
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    )
+
+
+def _oklab_to_linear(L: float, a: float, b: float) -> tuple[float, float, float]:
+    l_ = L + 0.3963377774 * a + 0.2158037573 * b
+    m_ = L - 0.1055613458 * a - 0.0638541728 * b
+    s_ = L - 0.0894841775 * a - 1.2914855480 * b
+    l, m, s = l_ ** 3, m_ ** 3, s_ ** 3
+    return (
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+    )
+
+
+def _shade(base_color: str, frac: float, max_lift: float = 0.20):
     """base_color (style.ARM_COLOR's hex, solid) at a given 0..1 position in a
     T-indexed family, lighter for low T and full-strength for high T -- the
     paper's BOLT-T1/BOLT-T2 convention, without needing a distinct color per
     line (every line in a family keeps the arm's one fixed hue).
 
-    A solid lightness tint toward white (sRGB blend), NOT alpha -- an earlier
-    version used alpha (0.35-1.0), which is exactly what pushed the rendered
-    palette below the dataviz skill's chroma floor and made two 3-line
-    families (POGPE/SGPE) nearly indistinguishable from each other and from
-    other arms once composited over the chart surface (see style.py's own
-    docstring, which has the validator readout). A solid tint stays at full
-    alpha=1.0 throughout the ramp -- the low-T end is a paler version of the
-    SAME hue, not a wash toward whatever happens to be underneath it."""
+    Blends in OKLab lightness (holding hue+chroma fixed), NOT flat sRGB and
+    NOT alpha. Two earlier versions got this wrong: an alpha ramp (0.35-1.0)
+    pushed the rendered palette below the dataviz skill's chroma floor once
+    composited over the chart surface; a flat sRGB blend toward white kept
+    full alpha but made equal numeric steps correspond to very UNEQUAL
+    perceived lightness steps (POGPE/SGPE's 3 lines still read as nearly the
+    same pale color -- see style.py's own docstring). OKLab's L axis is
+    built to be perceptually uniform, so equal L steps read as equal
+    lightness steps regardless of the base hue."""
     r, g, b, _a = mcolors.to_rgba(base_color)
-    lo, hi = tint_range  # lo = tint fraction at frac=0 (lightest), hi = at frac=1 (full strength)
-    t = lo + frac * (hi - lo)
-    return (r + (1 - r) * t, g + (1 - g) * t, b + (1 - b) * t, 1.0)
+    L0, a, b2 = _oklab_from_linear(_srgb_to_linear(r), _srgb_to_linear(g), _srgb_to_linear(b))
+    L = L0 + (1 - frac) * max_lift  # frac=1 (full strength) keeps L0; frac=0 (lightest) is L0+max_lift
+    rl, gl, bl = _oklab_to_linear(L, a, b2)
+    return (_linear_to_srgb(rl), _linear_to_srgb(gl), _linear_to_srgb(bl), 1.0)
 
 
 FIG1B_FIGSIZE: tuple[float, float] = (style.FIGSIZE[0] * 2, style.FIGSIZE[1] * 2)  # same aspect ratio, 2x pixels at the same DPI
@@ -224,9 +259,10 @@ FIG1B_TICK_LABEL_FONTSIZE = 12  # not the full 2x (16) -- x-axis tick numbers ru
 # (20000) and get crowded at 16, so this is a deliberate, smaller-than-2x exception
 
 
-def _fig1b_series(cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, pool_size: int,
+def _fig1b_series(domain, cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, pool_size: int,
                    milestones: tuple[int, ...], n_experts: tuple[int, ...], single_milestone: int,
-                   orpt_arm: str = "ORPT-H1") -> list[dict]:
+                   orpt_arm: str = "ORPT-H1", h0_run_dir: Path | None = None,
+                   h0_arm: str = "ORPT-H0") -> list[dict]:
     """Collect every line fig1b can plot -- (arm, series_key, work_dir,
     task_ids, color, label) -- computed once and shared by every output
     variant (full/log/boltorpt-zoom), so they never disagree on which tasks
@@ -257,8 +293,8 @@ def _fig1b_series(cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, po
     n_m = len(milestones)
     for i, m in enumerate(milestones):
         frac = i / (n_m - 1) if n_m > 1 else 1.0
-        bolt_dir, bolt_ids = _available_task_ids(cfg, bolt_run_dir, task_set, "BOLT", m, pool_size)
-        orpt_dir, orpt_ids = _available_task_ids(cfg, orpt_run_dir, task_set, orpt_arm, m, pool_size)
+        bolt_dir, bolt_ids = _available_task_ids(domain, cfg, bolt_run_dir, task_set, "BOLT", m, pool_size)
+        orpt_dir, orpt_ids = _available_task_ids(domain, cfg, orpt_run_dir, task_set, orpt_arm, m, pool_size)
         shared = sorted(bolt_ids & orpt_ids)
         if not shared:
             print(f"[eval2.main_bo.fig1b] BOLT/{orpt_arm} milestone={m}: no shared tasks, skipping")
@@ -275,7 +311,7 @@ def _fig1b_series(cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, po
     for arm in ("POGPE", "SGPE"):
         for i, n in enumerate(n_experts):
             frac = i / (n_n - 1) if n_n > 1 else 1.0
-            work_dir, ids = _available_task_ids(cfg, bolt_run_dir, task_set, arm, n, pool_size)
+            work_dir, ids = _available_task_ids(domain, cfg, bolt_run_dir, task_set, arm, n, pool_size)
             if not ids:
                 print(f"[eval2.main_bo.fig1b] {arm}-{n}: no usable trajectories, skipping")
                 continue
@@ -283,14 +319,32 @@ def _fig1b_series(cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, po
 
     # MTBO / OptFormer: single representative-milestone line, own coverage.
     for arm in ("MTBO", "OptFormer"):
-        work_dir, ids = _available_task_ids(cfg, bolt_run_dir, task_set, arm, single_milestone, pool_size)
+        work_dir, ids = _available_task_ids(domain, cfg, bolt_run_dir, task_set, arm, single_milestone, pool_size)
         if not ids:
             print(f"[eval2.main_bo.fig1b] {arm}-{single_milestone}: no usable trajectories, skipping")
             continue
         _add(arm, single_milestone, work_dir, sorted(ids), style.arm_color(arm), paper_arm(arm))
 
+    # ORPT-H0 (rollout-horizon ablation), only when an H0 run dir is supplied.
+    # Plotted on its OWN coverage at the representative milestones, following
+    # the MTBO/OptFormer treatment above rather than the BOLT/ORPT pairing:
+    # folding H0 into the per-milestone BOLT-and-ORPT intersection would shrink
+    # that shared task set and so silently change the already-published BOLT
+    # and ORPT curves in this same figure. Coverage counts are printed, so the
+    # unmatched comparison stays visible rather than implicit.
+    if h0_run_dir is not None:
+        for i, m in enumerate(milestones):
+            frac = i / (n_m - 1) if n_m > 1 else 1.0
+            work_dir, ids = _available_task_ids(domain, cfg, h0_run_dir, task_set, h0_arm, m, pool_size)
+            if not ids:
+                print(f"[eval2.main_bo.fig1b] {h0_arm}-{m}: no usable trajectories, skipping")
+                continue
+            print(f"[eval2.main_bo.fig1b] {h0_arm}-{m}: own coverage={len(ids)} tasks "
+                  "(not intersected with BOLT/ORPT -- see _fig1b_series)")
+            _add(h0_arm, m, work_dir, sorted(ids), _shade(style.arm_color(h0_arm), frac), f"ORPT-H0-{m}")
+
     # STBO: self-seeding, no milestone axis (arm_specs/fig1b.yaml: milestones=[0]).
-    work_dir, ids = _available_task_ids(cfg, bolt_run_dir, task_set, "STBO", 0, pool_size)
+    work_dir, ids = _available_task_ids(domain, cfg, bolt_run_dir, task_set, "STBO", 0, pool_size)
     if ids:
         _add("STBO", 0, work_dir, sorted(ids), style.arm_color("STBO"), paper_arm("STBO"))
     else:
@@ -317,7 +371,7 @@ def _boltorpt_colors(milestones: tuple[int, ...]) -> dict[int, str]:
     return {m: mcolors.to_hex(cmap(i / (n - 1) if n > 1 else 1.0)) for i, m in enumerate(milestones)}
 
 
-def _boltorpt_specs(cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, pool_size: int,
+def _boltorpt_specs(domain, cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, pool_size: int,
                      milestones: tuple[int, ...] = FIG1B_ALL_MILESTONES,
                      orpt_arm: str = "ORPT-H1") -> list[dict]:
     """BOLT/ORPT-MI at every milestone -- this figure is the dedicated,
@@ -328,8 +382,8 @@ def _boltorpt_specs(cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, 
     colors = _boltorpt_colors(milestones)
     specs: list[dict] = []
     for m in milestones:
-        bolt_dir, bolt_ids = _available_task_ids(cfg, bolt_run_dir, task_set, "BOLT", m, pool_size)
-        orpt_dir, orpt_ids = _available_task_ids(cfg, orpt_run_dir, task_set, orpt_arm, m, pool_size)
+        bolt_dir, bolt_ids = _available_task_ids(domain, cfg, bolt_run_dir, task_set, "BOLT", m, pool_size)
+        orpt_dir, orpt_ids = _available_task_ids(domain, cfg, orpt_run_dir, task_set, orpt_arm, m, pool_size)
         shared = sorted(bolt_ids & orpt_ids)
         if not shared:
             print(f"[eval2.main_bo.fig1b.boltorpt] milestone={m}: no shared tasks, skipping")
@@ -344,7 +398,7 @@ def _boltorpt_specs(cfg, bolt_run_dir: Path, orpt_run_dir: Path, task_set: str, 
     return specs
 
 
-def _render_fig1b(cfg, specs: list[dict], out_dir: Path, name: str,
+def _render_fig1b(domain, cfg, specs: list[dict], out_dir: Path, name: str,
                    arms: tuple[str, ...] | None = None, yscale: str = "linear", xscale: str = "linear",
                    show_std: bool = False) -> Path | None:
     style.apply_rcparams()
@@ -355,7 +409,7 @@ def _render_fig1b(cfg, specs: list[dict], out_dir: Path, name: str,
     for spec in specs:
         if arms is not None and spec["arm"] not in arms:
             continue
-        mean, log_std = _arm_curve_stats(cfg, spec["work_dir"], spec["task_ids"], cfg.oracle_budget)
+        mean, log_std = _arm_curve_stats(domain, cfg, spec["work_dir"], spec["task_ids"], cfg.oracle_budget)
         if mean is None:
             continue
         if show_std:
@@ -407,6 +461,7 @@ def _render_fig1b(cfg, specs: list[dict], out_dir: Path, name: str,
 
 
 def generate_fig1b(
+    domain,
     config_path: Path,
     bolt_run_dir: Path,
     orpt_run_dir: Path,
@@ -418,6 +473,8 @@ def generate_fig1b(
     n_experts: tuple[int, ...] = FIG1B_N_EXPERTS,
     single_milestone: int = 900,
     orpt_arm: str = "ORPT-H1",
+    h0_run_dir: Path | None = None,
+    h0_arm: str = "ORPT-H0",
 ) -> dict[str, Path | None]:
     """Writes three PNG+CSV pairs sharing the same underlying series (see
     _fig1b_series). Linear y-axis is the default (mol's score can be <= 0 and
@@ -441,14 +498,17 @@ def generate_fig1b(
     """
     cfg = domain.load_config(str(config_path))
     pool_size = target_pool_size if target_pool_size is not None else cfg.init_size
-    specs = _fig1b_series(cfg, bolt_run_dir, orpt_run_dir, task_set, pool_size, representative_milestones,
-                           n_experts, single_milestone, orpt_arm=orpt_arm)
-    boltorpt_specs = _boltorpt_specs(cfg, bolt_run_dir, orpt_run_dir, task_set, pool_size,
+    specs = _fig1b_series(domain, cfg, bolt_run_dir, orpt_run_dir, task_set, pool_size, representative_milestones,
+                           n_experts, single_milestone, orpt_arm=orpt_arm,
+                           h0_run_dir=h0_run_dir, h0_arm=h0_arm)
+    # The BOLT-vs-ORPT scaling figure deliberately does NOT get H0 (it already
+    # draws 2 arms x N milestones; a third would make it unreadable).
+    boltorpt_specs = _boltorpt_specs(domain, cfg, bolt_run_dir, orpt_run_dir, task_set, pool_size,
                                       milestones=all_milestones, orpt_arm=orpt_arm)
 
-    base = f"main_bo_fig1b_{DOMAIN_SLUG}"
+    base = f"main_bo_fig1b_{getattr(domain, 'NAME', DOMAIN_SLUG)}"
     return {
-        "full": _render_fig1b(cfg, specs, out_dir, base),
-        "full_log": _render_fig1b(cfg, specs, out_dir, f"{base}_log", yscale="log"),
-        "boltorpt": _render_fig1b(cfg, boltorpt_specs, out_dir, f"{base}_boltorpt"),
+        "full": _render_fig1b(domain, cfg, specs, out_dir, base),
+        "full_log": _render_fig1b(domain, cfg, specs, out_dir, f"{base}_log", yscale="log"),
+        "boltorpt": _render_fig1b(domain, cfg, boltorpt_specs, out_dir, f"{base}_boltorpt"),
     }

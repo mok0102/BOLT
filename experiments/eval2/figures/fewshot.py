@@ -41,6 +41,7 @@ def generate(
     out_dir: Path,
     reference_lines: list[tuple[str, str, float]] | None = None,  # (arm, label, final_bo_value)
     exclude_arms: list[str] | None = None,
+    domain_slug: str = DOMAIN_SLUG,
 ) -> Path | None:
     df = load_summary_incumbent(results_dirs)
     if df.empty:
@@ -91,7 +92,7 @@ def generate(
     ax.set_ylabel("Best-of-k score")
     style.place_legend(ax)
 
-    name = f"fewshot_{DOMAIN_SLUG}"
+    name = f"fewshot_{domain_slug}"
     export = sub[["n_proposals", "arm", "mean_incumbent_score"]].copy()
     export["arm"] = export["arm"].map(paper_arm)
     export = export.rename(columns={"n_proposals": "Number of proposal samples", "arm": "model", "mean_incumbent_score": "y"})

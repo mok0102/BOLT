@@ -86,6 +86,7 @@ def generate_init(
     task_set: str,
     out_dir: Path,
     scaling_k: int = SCALING_K,
+    domain_slug: str = DOMAIN_SLUG,
 ) -> Path | None:
     df = load_summary_incumbent(results_dirs)
     if df.empty:
@@ -105,7 +106,7 @@ def generate_init(
     ax.set_xlabel("Completed training tasks")
     ax.set_ylabel(f"Best-of-{scaling_k} objective")
     style.place_legend(ax)
-    name = f"scaling_{DOMAIN_SLUG}_init"
+    name = f"scaling_{domain_slug}_init"
     style.save_csv(_export_csv(sub, "milestone", "mean_incumbent_mic", "completed training task"), out_dir, name)
     return style.savefig(fig, out_dir, name)
 
@@ -147,6 +148,7 @@ def generate_finalbo(
     out_dir: Path,
     target_pool_size: int | None = None,
     oracle_budget: int | None = None,
+    domain_slug: str = DOMAIN_SLUG,
 ) -> Path | None:
     df = load_per_task_fixed_target_bo(results_dirs)
     if df.empty:
@@ -177,6 +179,6 @@ def generate_finalbo(
     ax.set_xlabel("Completed training tasks")
     ax.set_ylabel("Final BO objective")
     style.place_legend(ax)
-    name = f"scaling_{DOMAIN_SLUG}_finalbo"
+    name = f"scaling_{domain_slug}_finalbo"
     style.save_csv(_export_csv(sub, "milestone", "best_mic", "completed training task"), out_dir, name)
     return style.savefig(fig, out_dir, name)

@@ -91,6 +91,7 @@ def generate(
     out_dir: Path,
     target_pool_size: int | None = None,
     oracle_budget: int | None = None,
+    domain_slug: str = DOMAIN_SLUG,
 ) -> Path | None:
     rows = build_rows(results_dirs, task_set, milestone, target_pool_size, oracle_budget)
     if all(r["initialization"] is None and r["final_bo"] is None for r in rows):
@@ -98,8 +99,8 @@ def generate(
         return None
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(rows).to_csv(out_dir / f"ablation_{DOMAIN_SLUG}.csv", index=False)
-    tex_path = out_dir / f"ablation_{DOMAIN_SLUG}.tex"
+    pd.DataFrame(rows).to_csv(out_dir / f"ablation_{domain_slug}.csv", index=False)
+    tex_path = out_dir / f"ablation_{domain_slug}.tex"
     tex_path.write_text(to_latex(rows) + "\n")
     print(f"[eval2.ablation] wrote {tex_path} (and matching .csv)")
     return tex_path
